@@ -5,7 +5,7 @@ description: >
   The agent must build a feasible, constraint-aware daily plan using email,
   calendar, task, and booking tools under partial observability and irreversible
   actions. Features non-stationary user preference drift across episodes.
-author: your-hf-username
+author: Krithikmk
 tags:
   - planning
   - pomdp

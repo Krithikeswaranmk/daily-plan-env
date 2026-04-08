@@ -17,8 +17,8 @@ An agent trained on this environment develops the ability to:
 
 ## Quick Links
 
-- Live Demo: https://YOUR_HF_USERNAME-daily-plan-env.hf.space/web
-- API Docs: https://YOUR_HF_USERNAME-daily-plan-env.hf.space/docs
+- Live Demo: https://Krithikmk-daily-plan-env.hf.space/web
+- API Docs: https://Krithikmk-daily-plan-env.hf.space/docs
 - Environment Docs: [daily_plan_env/README.md](daily_plan_env/README.md)
 
 ## Setup
@@ -48,7 +48,7 @@ python verify_setup.py
 pytest daily_plan_env/server/test_daily_plan_environment.py -v
 
 # Optional submission helper (Windows)
-python validate_submission.py https://YOUR_HF_USERNAME-daily-plan-env.hf.space .
+python validate_submission.py https://Krithikmk-daily-plan-env.hf.space .
 ```
 
 ## Directory Structure

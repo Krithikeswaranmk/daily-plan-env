@@ -215,7 +215,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 @app.get("/web", response_class=HTMLResponse)
 async def web_ui() -> HTMLResponse:
 		"""Serve a full interactive web UI for the Daily Plan Synthesis environment."""
-		html_content = r"""<!DOCTYPE html>
+		html_content = """<!DOCTYPE html>
 <html lang=\"en\">
 <head>
 	<meta charset=\"UTF-8\">
@@ -401,7 +401,7 @@ async def web_ui() -> HTMLResponse:
 		<div class=\"modal-title\">Episode Complete</div>
 		<div id=\"score-breakdown\"></div>
 		<br>
-		<button class=\"btn btn-primary\" onclick=\"document.getElementById('score-modal').classList.remove('visible');newEpisode()\">Start New Episode</button>
+		<button class=\"btn btn-primary\" id=\"start-new-episode-btn\">Start New Episode</button>
 	</div>
 </div>
 <script>
@@ -412,14 +412,29 @@ async def web_ui() -> HTMLResponse:
 	let lastBookingOptions = [];
 	const BASE_URL = window.location.origin;
 
-	window.onload = () => { newEpisode(); updateParamFields(); };
+	window.onload = () => {
+		const startBtn = document.getElementById('start-new-episode-btn');
+		if (startBtn) {
+			startBtn.addEventListener('click', () => {
+				const scoreModal = document.getElementById('score-modal');
+				if (scoreModal) scoreModal.classList.remove('visible');
+				newEpisode();
+			});
+		}
+		newEpisode();
+		updateParamFields();
+	};
 
 	async function newEpisode() {
 		totalReward = 0; stepCount = 0; violations = 0; lastBookingOptions = [];
-		document.getElementById('reward-display').textContent = '0.00';
-		document.getElementById('violations-display').textContent = '0';
-		document.getElementById('action-log').innerHTML = '<div class="log-entry" style="color:var(--text-muted)">New episode started.</div>';
-		document.getElementById('shock-alert').classList.remove('visible');
+		const rewardDisplay = document.getElementById('reward-display');
+		const violationsDisplay = document.getElementById('violations-display');
+		const actionLog = document.getElementById('action-log');
+		const shockAlert = document.getElementById('shock-alert');
+		if (rewardDisplay) rewardDisplay.textContent = '0.00';
+		if (violationsDisplay) violationsDisplay.textContent = '0';
+		if (actionLog) actionLog.innerHTML = '<div class="log-entry" style="color:var(--text-muted)">New episode started.</div>';
+		if (shockAlert) shockAlert.classList.remove('visible');
 		const resp = await fetch(BASE_URL + '/reset', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
 		const data = await resp.json();
 		sessionId = data.session_id;
@@ -567,8 +582,12 @@ async def web_ui() -> HTMLResponse:
 	}
 
 	function updateParamFields() {
-		const tool = document.getElementById('tool-select').value;
+		const toolSelect = document.getElementById('tool-select');
 		const el = document.getElementById('param-fields');
+		if (!toolSelect || !el) {
+			return;
+		}
+		const tool = toolSelect.value;
 		const bookingOpts = lastBookingOptions.map(o=>`<option value="${o.option_id}">${o.description}</option>`).join('');
 		const fields = {
 			'Email.list_recent': `<div class="form-row"><label class="form-label"><input type="checkbox" id="p-unread" checked> Unread only</label></div><div class="form-row"><label class="form-label">From role</label><select id="p-from-role"><option value="">any</option><option value="boss">boss</option><option value="family">family</option><option value="colleague">colleague</option></select></div>`,
