@@ -1,0 +1,15 @@
+name: daily_plan_env
+version: "1.0.0"
+description: >
+  A POMDP-based daily plan synthesis environment for RL agent training.
+  The agent must build a feasible, constraint-aware daily plan using email,
+  calendar, task, and booking tools under partial observability and irreversible
+  actions. Features non-stationary user preference drift across episodes.
+author: your-hf-username
+tags:
+  - planning
+  - pomdp
+  - tool-use
+  - continual-learning
+  - daily-assistant
+license: MIT
