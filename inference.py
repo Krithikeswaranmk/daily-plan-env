@@ -23,6 +23,11 @@ MAX_STEPS = 18
 TEMPERATURE = 0.3
 MAX_TOKENS = 400
 SUCCESS_SCORE_THRESHOLD = 0.5
+TASKS = [
+    "basic_day_planning",
+    "constraint_aware_planning",
+    "adaptive_replanning",
+]
 
 SYSTEM_PROMPT = textwrap.dedent(
     """
@@ -147,73 +152,96 @@ async def main() -> None:
         server_url = os.getenv("ENV_SERVER_URL", "http://localhost:8000")
         env = DailyPlanEnv(base_url=server_url)
 
-    history: List[str] = []
-    rewards: List[float] = []
-    steps_taken = 0
-    score = 0.0
-    success = False
+    requested_tasks = [t.strip() for t in os.getenv("DAILY_PLAN_TASKS", "").split(",") if t.strip()]
+    tasks_to_run = requested_tasks or TASKS
+    aggregate_scores: List[float] = []
 
     log_start(task=TASK_NAME, env=BENCHMARK, model=MODEL_NAME)
 
     try:
         async with env:
-            obs, info = await env.reset()
+            for task_name in tasks_to_run:
+                print(f"[TASK] start={task_name}", flush=True)
+                history: List[str] = []
+                rewards: List[float] = []
+                steps_taken = 0
+                score = 0.0
+                success = False
 
-            for step in range(1, MAX_STEPS + 1):
-                if getattr(obs, "committed", False):
-                    break
+                obs, info = await env.reset(task=task_name)
 
-                action = get_model_action(client, obs, step, history)
-                action_str = json.dumps(action.model_dump(), separators=(",", ":"))
+                for step in range(1, MAX_STEPS + 1):
+                    if getattr(obs, "committed", False):
+                        break
+
+                    action = get_model_action(client, obs, step, history)
+                    action_str = json.dumps(action.model_dump(), separators=(",", ":"))
+
+                    try:
+                        obs, reward, done, info = await env.step(action)
+                    except Exception as step_err:
+                        print(f"[DEBUG] Step error ({task_name}): {step_err}", flush=True)
+                        done = False
+                        reward = 0.0
+                        obs_dict = {
+                            "last_action_result": str(step_err),
+                            "committed": False,
+                            "emails": [],
+                            "calendar_events": [],
+                            "tasks": [],
+                            "step": step,
+                            "day_load": "medium",
+                            "booking_options": [],
+                            "tool_catalog": [],
+                            "shock_event": None,
+                        }
+                        from daily_plan_env.models import DailyPlanObservation
+
+                        obs = DailyPlanObservation(**obs_dict)
+
+                    error = None
+                    if hasattr(obs, "last_action_result") and obs.last_action_result.startswith("ERROR"):
+                        error = obs.last_action_result[:100]
+
+                    rewards.append(reward)
+                    steps_taken = step
+                    log_step(step=step, action=f"task={task_name} {action_str}", reward=reward, done=done, error=error)
+                    history.append(f"Step {step}: {action.tool} -> {getattr(obs, 'last_action_result', '')[:60]}")
+
+                    if done:
+                        break
 
                 try:
-                    obs, reward, done, info = await env.step(action)
-                except Exception as step_err:
-                    print(f"[DEBUG] Step error: {step_err}", flush=True)
-                    done = False
-                    reward = 0.0
-                    obs_dict = {
-                        "last_action_result": str(step_err),
-                        "committed": False,
-                        "emails": [],
-                        "calendar_events": [],
-                        "tasks": [],
-                        "step": step,
-                        "day_load": "medium",
-                        "booking_options": [],
-                        "tool_catalog": [],
-                        "shock_event": None,
-                    }
-                    from daily_plan_env.models import DailyPlanObservation
+                    grade = await env.grade()
+                except Exception:
+                    grade = {}
 
-                    obs = DailyPlanObservation(**obs_dict)
+                summary = grade.get("summary", {}) if isinstance(grade, dict) else {}
+                details = grade.get("details", {}) if isinstance(grade, dict) else {}
+                if "score" in summary:
+                    score = float(summary.get("score", 0.0))
+                else:
+                    max_possible = 1.0 + MAX_STEPS * 0.2
+                    raw_score = sum(rewards)
+                    score = max(0.0, min(1.0, (raw_score + 1.0) / (max_possible + 1.0)))
 
-                error = None
-                if hasattr(obs, "last_action_result") and obs.last_action_result.startswith("ERROR"):
-                    error = obs.last_action_result[:100]
+                success = bool(summary.get("pass", score >= SUCCESS_SCORE_THRESHOLD))
+                aggregate_scores.append(score)
+                log_end(success=success, steps=steps_taken, score=score, rewards=rewards)
+                if details:
+                    print(f"[GRADE] task={task_name} details={json.dumps(details, separators=(',', ':'))}", flush=True)
 
-                rewards.append(reward)
-                steps_taken = step
-
-                log_step(step=step, action=action_str, reward=reward, done=done, error=error)
-
-                history.append(f"Step {step}: {action.tool} -> {getattr(obs, 'last_action_result', '')[:60]}")
-
-                if done:
-                    break
-
-        max_possible = 1.0 + MAX_STEPS * 0.2
-        raw_score = sum(rewards)
-        score = max(0.0, min(1.0, (raw_score + 1.0) / (max_possible + 1.0)))
-        success = score >= SUCCESS_SCORE_THRESHOLD
+            if aggregate_scores:
+                avg_score = sum(aggregate_scores) / len(aggregate_scores)
+            else:
+                avg_score = 0.0
+            print(f"[END_ALL] tasks={len(tasks_to_run)} avg_score={avg_score:.3f}", flush=True)
 
     except Exception as e:
         print(f"[DEBUG] Episode error: {e}", flush=True)
         import traceback
 
         traceback.print_exc(file=sys.stdout)
-    finally:
-        log_end(success=success, steps=steps_taken, score=score, rewards=rewards)
 
 
 if __name__ == "__main__":

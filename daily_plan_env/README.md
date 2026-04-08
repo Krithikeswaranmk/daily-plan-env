@@ -144,6 +144,7 @@ asyncio.run(run_episode())
 export HF_TOKEN=your_token
 export API_BASE_URL=https://router.huggingface.co/v1
 export MODEL_NAME=Qwen/Qwen2.5-72B-Instruct
+# Optional override (comma-separated): DAILY_PLAN_TASKS=basic_day_planning,constraint_aware_planning,adaptive_replanning
 python inference.py
 ```
 
@@ -155,7 +156,8 @@ Request:
 
 ```json
 {
-	"session_id": "optional-session-id"
+	"session_id": "optional-session-id",
+	"task": "basic_day_planning"
 }
 ```
 
@@ -164,10 +166,22 @@ Response:
 ```json
 {
 	"observation": {"...": "DailyPlanObservation"},
-	"info": {"phase": "P1_9to5", "episode": 1, "session_id": "..."},
+	"info": {"phase": "P1_9to5", "task": "basic_day_planning", "episode": 1, "session_id": "..."},
 	"session_id": "..."
 }
 ```
+
+### GET /tasks
+
+Returns the supported benchmark tasks and default task.
+
+### GET /grade
+
+Returns episode grade for a session using both compact and detailed schema:
+- `summary`: `score`, `pass`
+- `details`: feasibility, criticality, violations, efficiency, terminal_reward, cumulative_reward
+
+Sessions are preserved after `done=true` and remain gradeable until explicit `/close`.
 
 ### POST /step
 
@@ -201,14 +215,14 @@ Returns full hidden DailyPlanState for debugging/evaluation when session_id is p
 ### WebSocket /ws
 
 Protocol messages:
-- Client -> Server: type in {reset, step, state, close}, payload depends on type.
-- Server -> Client: typed envelopes for reset/step/state/close, plus error responses.
+- Client -> Server: type in {reset, step, state, grade, close}, payload depends on type.
+- Server -> Client: typed envelopes for reset/step/state/grade/close, plus error responses.
 
 Each WebSocket connection is backed by an isolated environment session.
 
 ### GET /web
 
-Serves an interactive, self-contained browser UI for manual play-through and debugging.
+Serves an interactive, self-contained browser UI for manual play-through and debugging, including task selector and structured end-of-episode score modal.
 
 ## Benchmark Results
 

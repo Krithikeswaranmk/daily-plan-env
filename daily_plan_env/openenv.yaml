@@ -13,3 +13,11 @@ tags:
   - continual-learning
   - daily-assistant
 license: MIT
+task_aware: true
+multi_task_inference: true
+supports_task_planning: true
+default_task: basic_day_planning
+task_phases:
+  - basic_day_planning
+  - constraint_aware_planning
+  - adaptive_replanning

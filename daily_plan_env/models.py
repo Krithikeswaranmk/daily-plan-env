@@ -126,6 +126,7 @@ class DailyPlanObservation(BaseModel):
     emails: List[EmailThread] = Field(default_factory=list)
     calendar_events: List[CalendarEvent] = Field(default_factory=list)
     tasks: List[Task] = Field(default_factory=list)
+    task_name: Optional[str] = None
     last_action_result: str = ""
     day_load: str = "medium"
     step: int = 0
@@ -133,6 +134,7 @@ class DailyPlanObservation(BaseModel):
     tool_catalog: List[ToolCatalogEntry] = Field(default_factory=list)
     committed: bool = False
     shock_event: Optional[str] = None
+    grade_summary: Optional[Dict[str, Any]] = None
 
 
 class HiddenConstraintWindow(BaseModel):
@@ -159,6 +161,7 @@ class DailyPlanState(BaseModel):
     """Full hidden state - only available via /state endpoint for debugging."""
 
     phase: str
+    task_name: Optional[str] = None
     episode_number: int
     working_hours_start: str
     working_hours_end: str

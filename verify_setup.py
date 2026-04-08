@@ -77,6 +77,7 @@ required_files = [
     "daily_plan_env/server/requirements.txt",
     "daily_plan_env/server/Dockerfile",
     "daily_plan_env/server/test_daily_plan_environment.py",
+    "daily_plan_env/server/test_tasks.py",
 ]
 for f in required_files:
     path = os.path.join(ROOT, f.replace("/", os.sep))
@@ -181,6 +182,14 @@ try:
     assert "phase" in info, f"'phase' not in info: {info}"
     ok(f"reset() info has 'phase' key (got: {info.get('phase')})")
 
+    assert "task" in info, f"'task' not in info: {info}"
+    ok(f"reset() info has 'task' key (got: {info.get('task')})")
+
+    obs_task, info_task = env.reset(task="basic_day_planning")
+    assert info_task.get("task") == "basic_day_planning"
+    assert getattr(obs_task, "task_name", None) == "basic_day_planning"
+    ok("env.reset(task=...) works and task is visible in observation")
+
     assert hasattr(obs, "emails"), "obs missing 'emails'"
     assert len(obs.emails) >= 1, f"Too few emails: {len(obs.emails)}"
     ok(f"Observation has {len(obs.emails)} emails")
@@ -204,6 +213,10 @@ try:
     assert done3 is True, "commit_plan should set done=True"
     assert -1.5 <= r3 <= 1.5, f"terminal reward out of range: {r3}"
     ok(f"env.step(commit_plan) ends episode - terminal_reward={r3:.3f}")
+
+    grade = env.grade_episode()
+    assert "summary" in grade and "details" in grade
+    ok("env.grade_episode() returns summary/details schema")
 
     # Test observation serialization (critical for Pydantic v2)
     obs_dict = obs3.model_dump()
@@ -290,6 +303,20 @@ if os.path.isfile(inf_path):
         ok("inference.py: no .dict() issues")
 else:
     fail("inference.py not found at project root")
+
+# -- TASK/GRADE ENDPOINTS --
+section("Task and Grade API Wiring")
+app_path = os.path.join(ROOT, "daily_plan_env", "server", "app.py")
+if os.path.isfile(app_path):
+    with open(app_path, encoding="utf-8") as f:
+        app_content = f.read()
+    for needle in ["@app.get(\"/tasks\")", "@app.get(\"/grade\")", "env.reset(task=task_name)"]:
+        if needle in app_content:
+            ok(f"app.py contains: {needle}")
+        else:
+            fail(f"app.py missing: {needle}")
+else:
+    fail("app.py not found")
 
 # -- DOCKER AVAILABILITY --
 section("Docker (optional)")

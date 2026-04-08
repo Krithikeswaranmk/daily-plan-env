@@ -6,6 +6,8 @@
 
 A POMDP-based reinforcement learning environment where an AI agent learns to synthesize feasible, constraint-aware daily plans under partial observability, irreversible actions, and non-stationary user preferences.
 
+The benchmark now includes three explicit tasks: `basic_day_planning`, `constraint_aware_planning`, and `adaptive_replanning`.
+
 ## What the Agent Learns
 
 An agent trained on this environment develops the ability to:
@@ -46,6 +48,7 @@ python verify_setup.py
 
 # Run tests
 pytest daily_plan_env/server/test_daily_plan_environment.py -v
+pytest daily_plan_env/server/test_tasks.py -v
 
 # Optional submission helper (Windows)
 python validate_submission.py https://Krithikmk-daily-plan-env.hf.space .
@@ -65,6 +68,8 @@ daily-plan-env/
 │   └── server/
 │       ├── app.py            # FastAPI server
 │       ├── daily_plan_environment.py
+│       ├── test_daily_plan_environment.py
+│       ├── test_tasks.py
 │       └── Dockerfile
 └── README.md
 ```

@@ -80,6 +80,24 @@ class DailyPlanEnvironment:
 
     MAX_STEPS = 20
     PHASE_SCHEDULE = [PHASE_1] * 30 + [PHASE_2] * 30 + [PHASE_3] * 30
+    TASK_BASIC_DAY_PLANNING = "basic_day_planning"
+    TASK_CONSTRAINT_AWARE_PLANNING = "constraint_aware_planning"
+    TASK_ADAPTIVE_REPLANNING = "adaptive_replanning"
+    TASKS: Dict[str, Dict[str, str]] = {
+        TASK_BASIC_DAY_PLANNING: {
+            "phase": PHASE_1,
+            "description": "Create a solid baseline daily plan with standard 9-5 constraints.",
+        },
+        TASK_CONSTRAINT_AWARE_PLANNING: {
+            "phase": PHASE_2,
+            "description": "Plan while respecting tighter and less intuitive hidden constraints.",
+        },
+        TASK_ADAPTIVE_REPLANNING: {
+            "phase": PHASE_3,
+            "description": "Adapt quickly to shocks and preserve feasibility after disruptions.",
+        },
+    }
+    DEFAULT_TASK = TASK_BASIC_DAY_PLANNING
 
     def __init__(self) -> None:
         self._rng = random.Random()
@@ -102,15 +120,56 @@ class DailyPlanEnvironment:
         self._last_tool_catalog: List[ToolCatalogEntry] = []
         self._phase_counts: Dict[str, int] = {PHASE_1: 0, PHASE_2: 0, PHASE_3: 0}
         self._constraint_violation_history: List[int] = []
+        self._active_task_name: str = self.DEFAULT_TASK
+        self._last_grade: Optional[Dict[str, Any]] = None
 
-    def reset(self) -> Tuple[DailyPlanObservation, Dict[str, Any]]:
-        self._episode_count += 1
+    @classmethod
+    def task_catalog(cls) -> Dict[str, Any]:
+        difficulty_map = {
+            cls.TASK_BASIC_DAY_PLANNING: "easy",
+            cls.TASK_CONSTRAINT_AWARE_PLANNING: "medium",
+            cls.TASK_ADAPTIVE_REPLANNING: "hard",
+        }
+        tasks = [
+            {
+                "name": name,
+                "task_id": name,
+                "phase": meta["phase"],
+                "description": meta["description"],
+                "difficulty": difficulty_map.get(name, "medium"),
+                "max_steps": cls.MAX_STEPS,
+            }
+            for name, meta in cls.TASKS.items()
+        ]
+        return {
+            "default_task": cls.DEFAULT_TASK,
+            "total": len(tasks),
+            "tasks": tasks,
+        }
+
+    def _resolve_phase_and_task(self, task: Optional[str]) -> Tuple[str, str]:
+        if task:
+            if task not in self.TASKS:
+                valid = ", ".join(sorted(self.TASKS.keys()))
+                raise ValueError(f"Unknown task '{task}'. Valid tasks: {valid}")
+            return self.TASKS[task]["phase"], task
 
         scheduled_phase = self.PHASE_SCHEDULE[self._episode_count % len(self.PHASE_SCHEDULE)]
         if self._rng.random() < 0.2:
             phase = self._rng.choice([PHASE_1, PHASE_2, PHASE_3])
         else:
             phase = scheduled_phase
+
+        for task_name, meta in self.TASKS.items():
+            if meta["phase"] == phase:
+                return phase, task_name
+        return PHASE_1, self.DEFAULT_TASK
+
+    def reset(self, task: Optional[str] = None) -> Tuple[DailyPlanObservation, Dict[str, Any]]:
+        self._episode_count += 1
+
+        phase, task_name = self._resolve_phase_and_task(task)
+        self._active_task_name = task_name
 
         if phase == PHASE_1:
             working_hours_start, working_hours_end = "09:00", "17:00"
@@ -151,7 +210,12 @@ class DailyPlanEnvironment:
         calendar_events = self._generate_calendar(phase, constraint_windows)
         tasks = self._generate_tasks(phase)
 
-        self._shock_injected = self._rng.random() < 0.35
+        shock_probability = {
+            self.TASK_BASIC_DAY_PLANNING: 0.2,
+            self.TASK_CONSTRAINT_AWARE_PLANNING: 0.35,
+            self.TASK_ADAPTIVE_REPLANNING: 0.55,
+        }.get(task_name, 0.35)
+        self._shock_injected = self._rng.random() < shock_probability
         self._shock_visible = False
         self._shock_step = self._rng.randint(5, 15) if self._shock_injected else None
         self._shock_email = self._generate_shock_email(phase) if self._shock_injected else None
@@ -160,6 +224,7 @@ class DailyPlanEnvironment:
 
         self._state = DailyPlanState(
             phase=phase,
+            task_name=task_name,
             episode_number=self._episode_count,
             working_hours_start=working_hours_start,
             working_hours_end=working_hours_end,
@@ -190,8 +255,14 @@ class DailyPlanEnvironment:
         self._last_booking_options = []
         self._last_tool_catalog = []
         self._last_action_result = "Environment reset."
+        self._last_grade = None
 
-        return self._build_observation(), {"phase": phase, "episode": self._episode_count}
+        return self._build_observation(), {
+            "phase": phase,
+            "task": task_name,
+            "episode": self._episode_count,
+            "task_catalog": self.task_catalog(),
+        }
 
     def _generate_emails(self, phase: str) -> List[HiddenEmailThread]:
         emails: List[HiddenEmailThread] = []
@@ -1069,6 +1140,32 @@ class DailyPlanEnvironment:
         result_str, terminal_reward = self._simulate_day()
         return result_str, terminal_reward
 
+    def grade_episode(self) -> Dict[str, Any]:
+        if self._state is None:
+            raise RuntimeError("Environment not initialized. Call reset().")
+        if self._last_grade is not None:
+            return copy.deepcopy(self._last_grade)
+
+        summary = {
+            "task": self._active_task_name,
+            "episode": self._episode_count,
+            "done": self._done,
+            "committed": self._committed,
+            "summary": {
+                "score": 0.0,
+                "pass": False,
+            },
+            "details": {
+                "feasibility": float(self._state.feasibility_score),
+                "criticality": float(self._state.criticality_score),
+                "violations": int(self._state.total_violations),
+                "efficiency": 0.0,
+                "terminal_reward": 0.0,
+                "cumulative_reward": float(self._cumulative_reward),
+            },
+        }
+        return summary
+
     def _simulate_day(self) -> Tuple[str, float]:
         if self._state is None:
             return "ERROR: Environment not initialized", -1.0
@@ -1197,6 +1294,14 @@ class DailyPlanEnvironment:
         reward += step_efficiency_bonus
         reward = max(-1.0, min(1.0, reward))
 
+        task_multiplier = {
+            self.TASK_BASIC_DAY_PLANNING: 1.00,
+            self.TASK_CONSTRAINT_AWARE_PLANNING: 1.05,
+            self.TASK_ADAPTIVE_REPLANNING: 1.10,
+        }.get(self._active_task_name, 1.0)
+        task_score = max(0.0, min(1.0, reward * task_multiplier))
+        task_pass = task_score >= 0.55
+
         self._state.feasibility_score = feasibility_score
         self._state.criticality_score = criticality_score
 
@@ -1212,6 +1317,25 @@ class DailyPlanEnvironment:
             f"Efficiency={efficiency_score:.2f}. "
             f"Terminal reward={reward:.3f}"
         )
+
+        self._last_grade = {
+            "task": self._active_task_name,
+            "episode": self._episode_count,
+            "done": self._done,
+            "committed": self._committed,
+            "summary": {
+                "score": task_score,
+                "pass": task_pass,
+            },
+            "details": {
+                "feasibility": feasibility_score,
+                "criticality": criticality_score,
+                "violations": total_violations,
+                "efficiency": efficiency_score,
+                "terminal_reward": reward,
+                "cumulative_reward": self._cumulative_reward + reward,
+            },
+        }
 
         return result, reward
 
@@ -1300,6 +1424,7 @@ class DailyPlanEnvironment:
             emails=email_threads,
             calendar_events=calendar_events,
             tasks=visible_tasks,
+            task_name=self._active_task_name,
             last_action_result=self._last_action_result,
             day_load=day_load,
             step=self._step_count,
@@ -1307,6 +1432,7 @@ class DailyPlanEnvironment:
             tool_catalog=copy.deepcopy(self._last_tool_catalog),
             committed=self._committed,
             shock_event=shock_event,
+            grade_summary=(copy.deepcopy(self._last_grade.get("summary")) if self._last_grade else None),
         )
 
     def _time_to_minutes(self, t: str) -> int:
@@ -1509,6 +1635,8 @@ class DailyPlanEnvironment:
         self._step_count = 0
         self._done = False
         self._committed = False
+        self._active_task_name = self.DEFAULT_TASK
+        self._last_grade = None
         self._cumulative_reward = 0.0
         self._last_booking_options = []
         self._agent_calendar = []

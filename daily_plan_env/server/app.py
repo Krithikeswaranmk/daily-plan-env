@@ -60,8 +60,12 @@ async def reset(body: dict = {}) -> Dict[str, Any]:
 		import uuid
 
 		session_id = body.get("session_id", str(uuid.uuid4()))
+		task_name = body.get("task")
 		env = _get_or_create_session(session_id)
-		obs, info = env.reset()
+		try:
+				obs, info = env.reset(task=task_name)
+		except ValueError as e:
+				return JSONResponse(status_code=400, content={"error": str(e)})
 		return {
 				"observation": obs.model_dump(),
 				"info": {**info, "session_id": session_id},
@@ -91,9 +95,6 @@ async def step_http(body: dict) -> Any:
 		except RuntimeError as e:
 				return JSONResponse(status_code=400, content={"error": str(e)})
 
-		if done:
-				_remove_session(session_id)
-
 		return {
 				"observation": obs.model_dump(),
 				"reward": reward,
@@ -109,6 +110,21 @@ async def state_http(session_id: str) -> Any:
 				return JSONResponse(status_code=404, content={"error": "Session not found"})
 		env = _sessions[session_id]
 		return env.state().model_dump()
+
+
+@app.get("/tasks")
+async def tasks_http() -> Dict[str, Any]:
+		"""List supported curriculum tasks."""
+		return DailyPlanEnvironment.task_catalog()
+
+
+@app.get("/grade")
+async def grade_http(session_id: str) -> Any:
+		"""Return final grade for an episode; session remains until /close."""
+		if session_id not in _sessions:
+				return JSONResponse(status_code=404, content={"error": "Session not found"})
+		env = _sessions[session_id]
+		return env.grade_episode()
 
 
 @app.post("/close")
@@ -139,7 +155,8 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 						payload = msg.get("payload", {})
 
 						if msg_type == "reset":
-								obs, info = env.reset()
+								task_name = payload.get("task") if isinstance(payload, dict) else None
+								obs, info = env.reset(task=task_name)
 								await websocket.send_text(
 										json.dumps(
 												{
@@ -165,8 +182,6 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 														}
 												)
 										)
-										if done:
-												break
 								except Exception as e:
 										await websocket.send_text(
 												json.dumps(
@@ -187,6 +202,16 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 										)
 								)
 
+						elif msg_type == "grade":
+								await websocket.send_text(
+										json.dumps(
+												{
+														"type": "grade",
+														"grade": env.grade_episode(),
+												}
+										)
+								)
+
 						elif msg_type == "close":
 								await websocket.send_text(json.dumps({"type": "close", "closed": True}))
 								break
@@ -196,7 +221,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 										json.dumps(
 												{
 														"type": "error",
-														"message": f"Unknown message type: {msg_type}. Use reset/step/state/close.",
+														"message": f"Unknown message type: {msg_type}. Use reset/step/state/grade/close.",
 												}
 										)
 								)
@@ -326,6 +351,8 @@ async def web_ui() -> HTMLResponse:
 <header class=\"app-header\">
 	<h1>Daily Plan Synthesis - OpenEnv</h1>
 	<div class=\"status-chips\">
+		<select id="task-select" style="min-width:220px"></select>
+		<span class="chip chip-phase" id="task-chip">Task: -</span>
 		<span class=\"chip chip-phase\" id=\"phase-chip\">Phase: -</span>
 		<span class=\"chip chip-step\" id=\"step-chip\">Step: 0/20</span>
 		<span class=\"chip chip-load\" id=\"load-chip\">Load: -</span>
@@ -410,9 +437,12 @@ async def web_ui() -> HTMLResponse:
 	let stepCount = 0;
 	let violations = 0;
 	let lastBookingOptions = [];
+	let taskCatalog = [];
+	let selectedTask = null;
 	const BASE_URL = window.location.origin;
 
 	window.onload = () => {
+		loadTaskCatalog();
 		const startBtn = document.getElementById('start-new-episode-btn');
 		if (startBtn) {
 			startBtn.addEventListener('click', () => {
@@ -425,6 +455,24 @@ async def web_ui() -> HTMLResponse:
 		updateParamFields();
 	};
 
+	async function loadTaskCatalog() {
+		const select = document.getElementById('task-select');
+		if (!select) return;
+		try {
+			const resp = await fetch(BASE_URL + '/tasks');
+			const data = await resp.json();
+			taskCatalog = data.tasks || [];
+			select.innerHTML = taskCatalog.map(t => `<option value="${t.name}">${t.name}</option>`).join('');
+			selectedTask = data.default_task || (taskCatalog[0] && taskCatalog[0].name) || null;
+			if (selectedTask) {
+				select.value = selectedTask;
+			}
+			select.onchange = () => { selectedTask = select.value; };
+		} catch (e) {
+			select.innerHTML = '<option value="">(task list unavailable)</option>';
+		}
+	}
+
 	async function newEpisode() {
 		totalReward = 0; stepCount = 0; violations = 0; lastBookingOptions = [];
 		const rewardDisplay = document.getElementById('reward-display');
@@ -435,8 +483,11 @@ async def web_ui() -> HTMLResponse:
 		if (violationsDisplay) violationsDisplay.textContent = '0';
 		if (actionLog) actionLog.innerHTML = '<div class="log-entry" style="color:var(--text-muted)">New episode started.</div>';
 		if (shockAlert) shockAlert.classList.remove('visible');
-		const resp = await fetch(BASE_URL + '/reset', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
+		const taskValue = (document.getElementById('task-select') || {}).value || selectedTask;
+		const payload = taskValue ? {task: taskValue} : {};
+		const resp = await fetch(BASE_URL + '/reset', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)});
 		const data = await resp.json();
+		if (data.error) { alert(data.error); return; }
 		sessionId = data.session_id;
 		renderObservation(data.observation, data.info || {});
 	}
@@ -445,6 +496,7 @@ async def web_ui() -> HTMLResponse:
 		stepCount = obs.step || stepCount;
 		document.getElementById('step-chip').textContent = 'Step: ' + stepCount + '/20';
 		document.getElementById('load-chip').textContent = 'Load: ' + (obs.day_load || '-');
+		document.getElementById('task-chip').textContent = 'Task: ' + (obs.task_name || info.task || '-');
 		if (info.phase) document.getElementById('phase-chip').textContent = 'Phase: ' + info.phase;
 		renderInbox(obs.emails || []);
 		renderTasks(obs.tasks || []);
@@ -542,7 +594,7 @@ async def web_ui() -> HTMLResponse:
 		addLog(tool, obs.last_action_result || '', Number(data.reward || 0));
 		renderObservation(obs, {});
 		if (data.done) {
-			showScoreModal(obs, Number(data.reward || 0), totalReward);
+			await showScoreModal(obs, Number(data.reward || 0), totalReward);
 		}
 		if (tool === 'Bookings.search') {
 			updateParamFields();
@@ -626,16 +678,28 @@ async def web_ui() -> HTMLResponse:
 		}, 30);
 	}
 
-	function showScoreModal(obs, lastReward, total) {
+	async function showScoreModal(obs, lastReward, total) {
 		const modal = document.getElementById('score-modal');
 		const breakdown = document.getElementById('score-breakdown');
-		const result = obs.last_action_result || '';
-		const feas = (result.match(/Feasibility=([\d.]+)/) || [])[1] || '-';
-		const crit = (result.match(/Criticality=([\d.]+)/) || [])[1] || '-';
-		const viol = (result.match(/Violations=(\d+)/) || [])[1] || '-';
-		const eff = (result.match(/Efficiency=([\d.]+)/) || [])[1] || '-';
-		const term = (result.match(/Terminal reward=([-\d.]+)/) || [])[1] || Number(lastReward).toFixed(3);
+		let grade = null;
+		try {
+			const resp = await fetch(BASE_URL + '/grade?session_id=' + encodeURIComponent(sessionId));
+			grade = await resp.json();
+		} catch (e) {
+			grade = null;
+		}
+		const details = grade && grade.details ? grade.details : {};
+		const summary = grade && grade.summary ? grade.summary : {};
+		const feas = details.feasibility != null ? Number(details.feasibility).toFixed(2) : '-';
+		const crit = details.criticality != null ? Number(details.criticality).toFixed(2) : '-';
+		const viol = details.violations != null ? String(details.violations) : '-';
+		const eff = details.efficiency != null ? Number(details.efficiency).toFixed(2) : '-';
+		const term = details.terminal_reward != null ? Number(details.terminal_reward).toFixed(3) : Number(lastReward).toFixed(3);
+		const score = summary.score != null ? Number(summary.score).toFixed(3) : '-';
+		const passed = summary.pass === true ? 'yes' : (summary.pass === false ? 'no' : '-');
 		breakdown.innerHTML = `
+			<div class="score-row"><span class="score-label">Task Score</span><span class="score-val">${score}</span></div>
+			<div class="score-row"><span class="score-label">Pass</span><span class="score-val">${passed}</span></div>
 			<div class="score-row"><span class="score-label">Feasibility</span><span class="score-val">${feas}</span></div>
 			<div class="score-row"><span class="score-label">Criticality</span><span class="score-val">${crit}</span></div>
 			<div class="score-row"><span class="score-label">Violations</span><span class="score-val">${viol}</span></div>

@@ -82,7 +82,7 @@ class DailyPlanEnv:
 
 		raise RuntimeError(f"Container {container_id} did not become healthy within 30 seconds")
 
-	async def reset(self) -> Tuple[DailyPlanObservation, Dict[str, Any]]:
+	async def reset(self, task: Optional[str] = None) -> Tuple[DailyPlanObservation, Dict[str, Any]]:
 		"""Reset the environment and return (observation, info)."""
 		if self._client is None:
 			self._client = httpx.AsyncClient(base_url=self.base_url, timeout=30.0)
@@ -90,6 +90,8 @@ class DailyPlanEnv:
 		payload = {}
 		if self._session_id:
 			payload["session_id"] = self._session_id
+		if task:
+			payload["task"] = task
 
 		resp = await self._client.post("/reset", json=payload)
 		resp.raise_for_status()
@@ -99,6 +101,24 @@ class DailyPlanEnv:
 		obs = DailyPlanObservation(**data["observation"])
 		info = data.get("info", {})
 		return obs, info
+
+	async def tasks(self) -> Dict[str, Any]:
+		"""Get available benchmark tasks and default task."""
+		if self._client is None:
+			self._client = httpx.AsyncClient(base_url=self.base_url, timeout=30.0)
+		resp = await self._client.get("/tasks")
+		resp.raise_for_status()
+		return resp.json()
+
+	async def grade(self) -> Dict[str, Any]:
+		"""Get current episode grade for this session."""
+		if not self._session_id:
+			raise RuntimeError("Call reset() first")
+		if self._client is None:
+			raise RuntimeError("Client not initialized. Use 'async with' or call reset() first.")
+		resp = await self._client.get("/grade", params={"session_id": self._session_id})
+		resp.raise_for_status()
+		return resp.json()
 
 	async def step(
 		self, action: DailyPlanAction
@@ -186,14 +206,20 @@ class SyncDailyPlanEnv:
 			asyncio.run(self._env.__aexit__(*args))
 			self._entered = False
 
-	def reset(self) -> Tuple[DailyPlanObservation, Dict]:
-		return asyncio.run(self._env.reset())
+	def reset(self, task: Optional[str] = None) -> Tuple[DailyPlanObservation, Dict]:
+		return asyncio.run(self._env.reset(task=task))
 
 	def step(self, action: DailyPlanAction) -> Tuple[DailyPlanObservation, float, bool, Dict]:
 		return asyncio.run(self._env.step(action))
 
 	def state(self) -> DailyPlanState:
 		return asyncio.run(self._env.state())
+
+	def tasks(self) -> Dict[str, Any]:
+		return asyncio.run(self._env.tasks())
+
+	def grade(self) -> Dict[str, Any]:
+		return asyncio.run(self._env.grade())
 
 	def close(self) -> None:
 		asyncio.run(self._env.close())
