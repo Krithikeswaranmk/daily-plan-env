@@ -98,7 +98,7 @@ The schedule follows phase blocks but includes random surprise-phase episodes to
 
 ```bash
 pip install fastapi "uvicorn[standard]" pydantic httpx websockets python-multipart
-pip install git+https://huggingface.co/spaces/YOUR_HF_USERNAME/daily-plan-env
+pip install git+https://huggingface.co/spaces/Krithikmk/daily-plan-env
 ```
 
 ### Run locally
@@ -141,9 +141,10 @@ asyncio.run(run_episode())
 ### Run inference
 
 ```bash
-export HF_TOKEN=your_token
+export HF_TOKEN=$HF_TOKEN
 export API_BASE_URL=https://router.huggingface.co/v1
 export MODEL_NAME=Qwen/Qwen2.5-72B-Instruct
+export ENV_SERVER_URL=https://Krithikmk-daily-plan-env.hf.space
 # Optional override (comma-separated): DAILY_PLAN_TASKS=basic_day_planning,constraint_aware_planning,adaptive_replanning
 python inference.py
 ```

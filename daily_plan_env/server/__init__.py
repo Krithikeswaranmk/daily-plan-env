@@ -1,1 +1,1 @@
-# Server module
+# server package

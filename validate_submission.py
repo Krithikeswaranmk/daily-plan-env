@@ -5,8 +5,8 @@ Windows-compatible replacement for validate-submission.sh
 Tests: (1) HF Space is live, (2) Docker builds, (3) basic API works.
 
 Usage:
-    python validate_submission.py https://your-username-daily-plan-env.hf.space
-    python validate_submission.py https://your-username-daily-plan-env.hf.space .
+    python validate_submission.py https://Krithikmk-daily-plan-env.hf.space
+    python validate_submission.py https://Krithikmk-daily-plan-env.hf.space .
 """
 from __future__ import annotations
 import json
@@ -42,7 +42,7 @@ def stop(step: str) -> None:
 def main() -> None:
     if len(sys.argv) < 2:
         print("Usage: python validate_submission.py <hf_space_url> [repo_dir]")
-        print("Example: python validate_submission.py https://my-user-daily-plan-env.hf.space .")
+        print("Example: python validate_submission.py https://Krithikmk-daily-plan-env.hf.space .")
         sys.exit(1)
 
     ping_url = sys.argv[1].rstrip("/")
@@ -161,7 +161,7 @@ def main() -> None:
         print("  🎉 All 3/3 checks passed!")
         print("  Your submission is ready.")
         print("  Submit these URLs:")
-        print("    GitHub:       https://github.com/YOUR_USERNAME/daily-plan-env")
+        print("    GitHub:       https://github.com/Krithikeswaranmk/daily-plan-env")
         print(f"    HF Space:     {ping_url}")
     else:
         print(f"  {FAIL_COUNT} check(s) failed. Fix before submitting.")

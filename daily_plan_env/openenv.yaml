@@ -1,23 +1,55 @@
-name: daily_plan_env
+name: daily-plan-env
 version: "1.0.0"
 description: >
-  A POMDP-based daily plan synthesis environment for RL agent training.
-  The agent must build a feasible, constraint-aware daily plan using email,
-  calendar, task, and booking tools under partial observability and irreversible
-  actions. Features non-stationary user preference drift across episodes.
-author: Krithikmk
-tags:
-  - planning
-  - pomdp
-  - tool-use
-  - continual-learning
-  - daily-assistant
+  A POMDP-based RL environment where an AI agent learns to synthesize
+  feasible, constraint-aware daily plans under partial observability,
+  irreversible actions, and non-stationary user preferences.
+  The agent uses multi-tool workflows (Email, Calendar, Tasks, Bookings)
+  to triage inbox, schedule focus blocks, complete critical tasks,
+  and commit a valid daily plan within 18 steps.
+author: Krithikeswaranmk
 license: MIT
-task_aware: true
-multi_task_inference: true
-supports_task_planning: true
-default_task: basic_day_planning
-task_phases:
-  - basic_day_planning
-  - constraint_aware_planning
-  - adaptive_replanning
+category: productivity
+tags:
+  - daily-planning
+  - multi-tool
+  - POMDP
+  - agentic
+  - real-world
+entry_point: daily_plan_env.server.app:app
+docker:
+  dockerfile: daily_plan_env/server/Dockerfile
+  port: 8000
+endpoints:
+  reset: POST /reset
+  step: POST /step
+  state: GET /state
+  health: GET /health
+  tasks: GET /tasks
+  web: GET /web
+action_space:
+  type: object
+  description: JSON object with 'tool' (string) and 'params' (object)
+observation_space:
+  type: object
+  description: >
+    Contains emails, calendar_events, tasks, booking_options,
+    last_action_result, committed, step, day_load, shock_event
+tasks:
+  - name: email_triage
+    difficulty: easy
+    description: Triage at least 2 emails by applying labels
+  - name: task_and_triage
+    difficulty: medium
+    description: Complete 1 critical task AND triage 2 emails
+  - name: full_daily_plan
+    difficulty: hard
+    description: Full plan - critical task + 3 emails + booking + commit within 15 steps
+reward:
+  type: float
+  range: [-2.0, 5.0]
+  description: >
+    Per-step rewards for useful tool calls. Terminal reward at commit:
+    +1.0 critical task done, +0.5 emails triaged, +0.5 booking made,
+    +0.3 no calendar conflicts, -0.5 unhandled shock event.
+max_steps: 18

@@ -1,28 +1,23 @@
 FROM python:3.11-slim
 
-# Install curl for health checks
-RUN apt-get update && apt-get install -y --no-install-recommends curl \
-		&& rm -rf /var/lib/apt/lists/*
-
 WORKDIR /app
 
-# Install Python dependencies
-COPY server/requirements.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir -r /tmp/requirements.txt
+# Copy package files
+COPY daily_plan_env/ ./daily_plan_env/
+COPY daily_plan_env/server/requirements.txt ./requirements.txt
 
-# Copy server code
-COPY server/ ./server/
-
-# Copy models (needed by server via dual import)
-COPY models.py ./models.py
-COPY __init__.py ./__init__.py
+# Install dependencies
+RUN pip install --no-cache-dir -r requirements.txt
 
 # Expose port
 EXPOSE 8000
 
-# Health check
-HEALTHCHECK --interval=5s --timeout=3s --start-period=15s --retries=6 \
-	CMD curl -f http://localhost:8000/health || exit 1
+# Environment variables
+ENV PYTHONPATH=/app
+ENV PYTHONUNBUFFERED=1
 
-# Run FastAPI server
-CMD ["uvicorn", "server.app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+HEALTHCHECK --interval=10s --timeout=3s --start-period=15s --retries=6 \
+	CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)" || exit 1
+
+# Run the FastAPI server
+CMD ["uvicorn", "daily_plan_env.server.app:app", "--host", "0.0.0.0", "--port", "8000"]

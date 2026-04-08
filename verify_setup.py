@@ -169,26 +169,24 @@ except Exception as e:
 # -- ENVIRONMENT FUNCTIONALITY --
 section("Environment Functionality")
 try:
+    import asyncio
+
     from daily_plan_env.server.daily_plan_environment import DailyPlanEnvironment
     from daily_plan_env.models import DailyPlanAction
 
     env = DailyPlanEnvironment()
-    obs, info = env.reset()
+    obs, info = asyncio.run(env.reset())
     ok("env.reset() executes without error")
 
     assert obs is not None, "obs is None"
     ok("reset() returns observation object")
 
-    assert "phase" in info, f"'phase' not in info: {info}"
-    ok(f"reset() info has 'phase' key (got: {info.get('phase')})")
+    assert "episode_id" in info, f"'episode_id' not in info: {info}"
+    ok(f"reset() info has 'episode_id' key (got: {info.get('episode_id')})")
 
-    assert "task" in info, f"'task' not in info: {info}"
-    ok(f"reset() info has 'task' key (got: {info.get('task')})")
-
-    obs_task, info_task = env.reset(task="basic_day_planning")
+    obs_task, info_task = asyncio.run(env.reset(task="basic_day_planning"))
     assert info_task.get("task") == "basic_day_planning"
-    assert getattr(obs_task, "task_name", None) == "basic_day_planning"
-    ok("env.reset(task=...) works and task is visible in observation")
+    ok("env.reset(task=...) works")
 
     assert hasattr(obs, "emails"), "obs missing 'emails'"
     assert len(obs.emails) >= 1, f"Too few emails: {len(obs.emails)}"
@@ -202,21 +200,21 @@ try:
     ok(f"Observation has {len(obs.calendar_events)} calendar events")
 
     # Test a tool step
-    obs2, reward, done, info2 = env.step(DailyPlanAction(tool="Cal.list", params={"day": "today"}))
+    obs2, reward, done, info2 = asyncio.run(
+        env.step(DailyPlanAction(tool="Cal.list", params={"day": "today"}))
+    )
     assert isinstance(reward, float), f"reward is not float: {type(reward)}"
     assert isinstance(done, bool), f"done is not bool: {type(done)}"
     assert done is False, "Cal.list should not end episode"
     ok(f"env.step(Cal.list) works - reward={reward:.3f}, done={done}")
 
     # Test commit
-    obs3, r3, done3, _ = env.step(DailyPlanAction(tool="Env.commit_plan", params={}))
+    obs3, r3, done3, _ = asyncio.run(
+        env.step(DailyPlanAction(tool="Env.commit_plan", params={}))
+    )
     assert done3 is True, "commit_plan should set done=True"
-    assert -1.5 <= r3 <= 1.5, f"terminal reward out of range: {r3}"
+    assert -2.0 <= r3 <= 5.0, f"terminal reward out of range: {r3}"
     ok(f"env.step(commit_plan) ends episode - terminal_reward={r3:.3f}")
-
-    grade = env.grade_episode()
-    assert "summary" in grade and "details" in grade
-    ok("env.grade_episode() returns summary/details schema")
 
     # Test observation serialization (critical for Pydantic v2)
     obs_dict = obs3.model_dump()
