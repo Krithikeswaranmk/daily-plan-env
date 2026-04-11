@@ -1,6 +1,6 @@
----
+﻿---
 title: Daily Plan Synthesis
-emoji: "🗓️"
+emoji: "ðŸ—“ï¸"
 colorFrom: indigo
 colorTo: blue
 sdk: docker
@@ -89,3 +89,4 @@ python inference.py
 python verify_setup.py
 pytest daily_plan_env/server/test_daily_plan_environment.py -v
 ```
+
