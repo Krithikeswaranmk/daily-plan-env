@@ -134,13 +134,6 @@ def get_model_action(client: OpenAI, obs: DailyPlanObservation, step: int, histo
 
 
 async def main() -> None:
-    client = OpenAI(base_url=API_BASE_URL, api_key=API_KEY)
-
-    if IMAGE_NAME:
-        env = await DailyPlanEnv.from_docker_image(IMAGE_NAME)
-    else:
-        env = DailyPlanEnv(base_url=ENV_SERVER_URL)
-
     history: List[str] = []
     rewards: List[float] = []
     steps_taken = 0
@@ -150,6 +143,19 @@ async def main() -> None:
     log_start(task=TASK_NAME, env=BENCHMARK, model=MODEL_NAME)
 
     try:
+        # Initialize OpenAI client pointed at the validator's LiteLLM proxy.
+        # API_BASE_URL and API_KEY come strictly from os.environ — no fallbacks.
+        client = OpenAI(base_url=API_BASE_URL, api_key=API_KEY)
+
+        if IMAGE_NAME:
+            try:
+                env = await DailyPlanEnv.from_docker_image(IMAGE_NAME)
+            except Exception as image_err:
+                print(f"[DEBUG] Docker image bootstrap failed: {image_err}", flush=True)
+                env = DailyPlanEnv(base_url=ENV_SERVER_URL)
+        else:
+            env = DailyPlanEnv(base_url=ENV_SERVER_URL)
+
         async with env:
             obs, info = await env.reset()
 
