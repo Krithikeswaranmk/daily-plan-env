@@ -32,10 +32,10 @@ from daily_plan_env.client import DailyPlanEnv
 from daily_plan_env.models import DailyPlanAction, DailyPlanObservation
 
 # ── Configuration ──────────────────────────────────────────────────────────────
-API_BASE_URL: str = os.getenv("API_BASE_URL", "http://localhost:8000/v1")
+API_BASE_URL = os.environ["API_BASE_URL"]
 MODEL_NAME: str = os.getenv("MODEL_NAME", "Qwen/Qwen2.5-72B-Instruct")
 # Evaluator injects API_KEY for LiteLLM proxy usage.
-API_KEY: str = os.getenv("API_KEY") or os.getenv("HF_TOKEN", "dummy-key")
+API_KEY = os.environ["API_KEY"]
 ENV_SERVER_URL: str = os.getenv("ENV_SERVER_URL", "http://localhost:8000")
 LOCAL_IMAGE_NAME: Optional[str] = os.getenv("LOCAL_IMAGE_NAME") or os.getenv("IMAGE_NAME")
 
