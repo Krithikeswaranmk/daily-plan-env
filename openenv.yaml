@@ -26,6 +26,8 @@ endpoints:
   state: GET /state
   health: GET /health
   tasks: GET /tasks
+  graders: GET /graders
+  grade_task: POST /grade/{task_name}
   web: GET /web
 action_space:
   type: object
