@@ -65,6 +65,19 @@ def test_unknown_grade_task_returns_404():
     assert "error" in r.json()
 
 
+def test_grade_endpoint_works_without_active_session():
+    for task_name in [
+        "basic_day_planning",
+        "constraint_aware_planning",
+        "adaptive_replanning",
+    ]:
+        r = client.post(f"/grade/{task_name}")
+        assert r.status_code == 200
+        data = r.json()
+        assert data["task"] == task_name
+        assert 0.0 < data["score"] < 1.0
+
+
 def test_step_endpoint_contract():
     reset_data = client.post("/reset", json={"task": "basic_day_planning"}).json()
     sid = reset_data["session_id"]
