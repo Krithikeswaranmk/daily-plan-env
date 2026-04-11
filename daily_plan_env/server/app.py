@@ -6,7 +6,7 @@ import uuid
 from typing import Any
 
 from fastapi import FastAPI, WebSocket
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from daily_plan_env.models import DailyPlanAction
 from daily_plan_env.server.daily_plan_environment import DailyPlanEnvironment
@@ -29,6 +29,11 @@ def _new_session(task_name: str) -> tuple[str, DailyPlanEnvironment]:
 @app.get("/health")
 async def health():
     return {"status": "healthy", "active_sessions": len(_sessions)}
+
+
+@app.get("/")
+async def root():
+    return RedirectResponse(url="/web", status_code=307)
 
 
 @app.post("/reset")
