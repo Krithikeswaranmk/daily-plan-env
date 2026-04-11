@@ -1,3 +1,13 @@
+---
+title: Daily Plan Synthesis
+emoji: "🗓️"
+colorFrom: indigo
+colorTo: blue
+sdk: docker
+app_port: 8000
+pinned: false
+---
+
 # Daily Plan Synthesis - OpenEnv Environment
 
 ## Meta x Hugging Face x Scaler OpenEnv Hackathon Submission
