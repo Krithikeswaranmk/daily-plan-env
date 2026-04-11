@@ -165,10 +165,14 @@ async def grade_task(task_name: str):
     if not task:
         return JSONResponse({"error": f"Unknown task: {task_name}"}, status_code=404)
 
-    if not _sessions:
-        return JSONResponse({"error": "No active session"}, status_code=400)
+    if _sessions:
+        _, env = next(reversed(_sessions.items()))
+    else:
+        # Validator compatibility: allow grading without a pre-existing session
+        # by creating a fresh task-specific environment snapshot.
+        env = DailyPlanEnvironment(task_name=task_name)
+        await env.reset(task=task_name)
 
-    _, env = next(reversed(_sessions.items()))
     state = await env.state()
     score = _strict_score(task.grader(state))
     return {"task": task_name, "score": score, "difficulty": task.difficulty}
