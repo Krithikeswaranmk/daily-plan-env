@@ -1,33 +1,9 @@
-# Python cache - never commit these
-__pycache__/
-*.py[cod]
-*$py.class
+﻿__pycache__/
 *.pyc
 *.pyo
-
-# Virtual environments
 .venv/
 venv/
-env/
-ENV/
-
-# Development notes and local files
 instructions.md
 .env
-*.log
-
-# Test and build artifacts
 .pytest_cache/
-*.egg-info/
-dist/
-build/
-htmlcov/
-.coverage
-
-# OS files
-.DS_Store
-Thumbs.db
-
-# Git submodule collision prevention
-# (daily-plan-env folder inside daily-plan-env repo is a git submodule artifact)
 daily-plan-env/
