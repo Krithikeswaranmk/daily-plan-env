@@ -21,6 +21,8 @@ import os
 import textwrap
 from typing import List, Optional
 
+import httpx
+
 try:
     from openai import OpenAI
 except Exception:
@@ -32,9 +34,9 @@ from daily_plan_env.models import DailyPlanAction, DailyPlanObservation
 # ── Configuration ──────────────────────────────────────────────────────────────
 API_BASE_URL: str = os.getenv("API_BASE_URL", "https://router.huggingface.co/v1")
 MODEL_NAME: str = os.getenv("MODEL_NAME", "Qwen/Qwen2.5-72B-Instruct")
-# HF_TOKEN: evaluator sets this. If absent, LLM calls fail silently and
-# fallback actions are used. Script NEVER raises before printing [START].
-HF_TOKEN: str = os.getenv("HF_TOKEN", "dummy-key-no-token")
+# Evaluator injects API_KEY for LiteLLM proxy usage.
+# Keep HF_TOKEN fallback for local compatibility.
+API_KEY: str = os.getenv("API_KEY", os.getenv("HF_TOKEN", ""))
 ENV_SERVER_URL: str = os.getenv("ENV_SERVER_URL", "http://localhost:8000")
 LOCAL_IMAGE_NAME: Optional[str] = os.getenv("LOCAL_IMAGE_NAME") or os.getenv("IMAGE_NAME")
 
@@ -137,22 +139,42 @@ _FALLBACK_SEQUENCE = [
 
 def _get_model_action(client: OpenAI, obs: DailyPlanObservation, step: int, task_name: str) -> DailyPlanAction:
     """Get action from LLM. Falls back to hardcoded actions on any failure — never crashes."""
-    if client is None:
-        return _FALLBACK_SEQUENCE[(step - 1) % len(_FALLBACK_SEQUENCE)]
-
+    prompt = _obs_to_prompt(obs, step, task_name)
     try:
-        prompt = _obs_to_prompt(obs, step, task_name)
-        completion = client.chat.completions.create(
-            model=MODEL_NAME,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": prompt},
-            ],
-            temperature=TEMPERATURE,
-            max_tokens=MAX_TOKENS,
-            stream=False,
-        )
-        content = (completion.choices[0].message.content or "").strip()
+        if client is not None:
+            completion = client.chat.completions.create(
+                model=MODEL_NAME,
+                messages=[
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": prompt},
+                ],
+                temperature=TEMPERATURE,
+                max_tokens=MAX_TOKENS,
+                stream=False,
+            )
+            content = (completion.choices[0].message.content or "").strip()
+        else:
+            base = API_BASE_URL.rstrip("/")
+            if not base.endswith("/v1"):
+                base = f"{base}/v1"
+            url = f"{base}/chat/completions"
+            headers = {"Authorization": f"Bearer {API_KEY}", "Content-Type": "application/json"}
+            payload = {
+                "model": MODEL_NAME,
+                "messages": [
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": prompt},
+                ],
+                "temperature": TEMPERATURE,
+                "max_tokens": MAX_TOKENS,
+                "stream": False,
+            }
+            with httpx.Client(timeout=20.0) as http:
+                resp = http.post(url, headers=headers, json=payload)
+                resp.raise_for_status()
+                data = resp.json()
+                content = (data.get("choices", [{}])[0].get("message", {}).get("content") or "").strip()
+
         # Strip markdown fences if model wraps response
         if content.startswith("```"):
             lines = content.split("\n")
@@ -229,10 +251,9 @@ async def run_task(client: OpenAI, task_name: str) -> tuple[bool, int, float, Li
 
 # ── Entry point ────────────────────────────────────────────────────────────────
 async def main() -> None:
-    # Build client — works even if HF_TOKEN is a dummy string.
-    # Actual LLM calls will fail and trigger fallback actions.
-    # The evaluator will provide a real token; this is just defensive coding.
-    client = OpenAI(base_url=API_BASE_URL, api_key=HF_TOKEN) if OpenAI else None
+    # Prefer OpenAI SDK when available; otherwise use HTTP fallback.
+    # Both paths use evaluator-injected API_BASE_URL/API_KEY.
+    client = OpenAI(base_url=API_BASE_URL, api_key=API_KEY) if (OpenAI and API_KEY) else None
 
     for task_name in TASKS_TO_RUN:
         log_start(task=task_name, env=ENV_NAME, model=MODEL_NAME)
