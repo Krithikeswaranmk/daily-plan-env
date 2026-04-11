@@ -16,6 +16,7 @@ class DailyPlanEnv:
     def __init__(self, base_url: str = "http://localhost:8000"):
         self.base_url = base_url.rstrip("/")
         self._client: Optional[httpx.AsyncClient] = None
+        self._session_id: Optional[str] = None
 
     async def __aenter__(self):
         self._client = httpx.AsyncClient(base_url=self.base_url, timeout=30.0)
@@ -25,12 +26,16 @@ class DailyPlanEnv:
         if self._client:
             await self._client.aclose()
 
-    async def reset(self) -> tuple[DailyPlanObservation, dict]:
+    async def reset(self, task: str = "adaptive_replanning") -> tuple[DailyPlanObservation, dict]:
         if self._client is None:
             self._client = httpx.AsyncClient(base_url=self.base_url, timeout=30.0)
-        resp = await self._client.post("/reset")
+        payload = {"task": task}
+        if self._session_id:
+            payload["session_id"] = self._session_id
+        resp = await self._client.post("/reset", json=payload)
         resp.raise_for_status()
         data = resp.json()
+        self._session_id = data.get("session_id")
         return DailyPlanObservation(**data["observation"]), data.get("info", {})
 
     async def step(
@@ -38,7 +43,10 @@ class DailyPlanEnv:
     ) -> tuple[DailyPlanObservation, float, bool, dict]:
         if self._client is None:
             self._client = httpx.AsyncClient(base_url=self.base_url, timeout=30.0)
-        resp = await self._client.post("/step", json=action.model_dump())
+        payload = action.model_dump()
+        if self._session_id:
+            payload = {"session_id": self._session_id, "action": payload}
+        resp = await self._client.post("/step", json=payload)
         resp.raise_for_status()
         data = resp.json()
         return (
@@ -51,9 +59,26 @@ class DailyPlanEnv:
     async def state(self) -> DailyPlanState:
         if self._client is None:
             self._client = httpx.AsyncClient(base_url=self.base_url, timeout=30.0)
-        resp = await self._client.get("/state")
+        params = {"session_id": self._session_id} if self._session_id else None
+        resp = await self._client.get("/state", params=params)
         resp.raise_for_status()
         return DailyPlanState(**resp.json())
+
+    async def tasks(self) -> list[dict]:
+        if self._client is None:
+            self._client = httpx.AsyncClient(base_url=self.base_url, timeout=30.0)
+        resp = await self._client.get("/tasks")
+        resp.raise_for_status()
+        return resp.json().get("tasks", [])
+
+    async def grade(self) -> float:
+        if not self._session_id:
+            raise RuntimeError("No active session")
+        if self._client is None:
+            self._client = httpx.AsyncClient(base_url=self.base_url, timeout=30.0)
+        resp = await self._client.get("/grade", params={"session_id": self._session_id})
+        resp.raise_for_status()
+        return float(resp.json()["score"])
 
     @classmethod
     async def from_docker_image(
@@ -100,14 +125,20 @@ class SyncDailyPlanEnv:
     def __init__(self, base_url: str = "http://localhost:8000"):
         self._env = DailyPlanEnv(base_url=base_url)
 
-    def reset(self):
-        return asyncio.run(self._env.reset())
+    def reset(self, task: str = "adaptive_replanning"):
+        return asyncio.run(self._env.reset(task=task))
 
     def step(self, action: DailyPlanAction):
         return asyncio.run(self._env.step(action))
 
     def state(self):
         return asyncio.run(self._env.state())
+
+    def tasks(self):
+        return asyncio.run(self._env.tasks())
+
+    def grade(self):
+        return asyncio.run(self._env.grade())
 
     def close(self):
         return asyncio.run(self._env.close())

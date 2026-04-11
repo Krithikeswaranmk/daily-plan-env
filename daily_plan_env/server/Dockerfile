@@ -3,8 +3,8 @@ FROM python:3.11-slim
 WORKDIR /app
 
 # Copy package files
-COPY daily_plan_env/ ./daily_plan_env/
-COPY daily_plan_env/server/requirements.txt ./requirements.txt
+COPY . ./daily_plan_env/
+COPY server/requirements.txt ./requirements.txt
 
 # Install dependencies
 RUN pip install --no-cache-dir -r requirements.txt

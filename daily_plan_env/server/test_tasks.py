@@ -11,25 +11,36 @@ client = TestClient(app)
 def test_tasks_endpoint_returns_three_tasks():
     r = client.get("/tasks")
     assert r.status_code == 200
-    tasks = r.json()
-    assert isinstance(tasks, list)
-    assert len(tasks) >= 3
-    names = {t["name"] for t in tasks}
-    assert {"email_triage", "task_and_triage", "full_daily_plan"}.issubset(names)
+    payload = r.json()
+    assert isinstance(payload, dict)
+    assert payload["total"] == 3
+    tasks = payload["tasks"]
+    names = {t["task_id"] for t in tasks}
+    assert {"basic_day_planning", "constraint_aware_planning", "adaptive_replanning"} == names
 
 
 def test_reset_and_grade_email_triage():
-    r = client.post("/reset")
+    r = client.post("/reset", json={"task": "basic_day_planning"})
     assert r.status_code == 200
     payload = r.json()
     assert "observation" in payload
+    assert "session_id" in payload
+    session_id = payload["session_id"]
 
-    g = client.post("/grade/email_triage")
+    s = client.post(
+        "/step",
+        json={
+            "session_id": session_id,
+            "action": {"tool": "Env.commit_plan", "params": {}},
+        },
+    )
+    assert s.status_code == 200
+
+    g = client.get("/grade", params={"session_id": session_id})
     assert g.status_code == 200
     data = g.json()
-    assert data["task"] == "email_triage"
+    assert data["task"] == "basic_day_planning"
     assert 0.0 <= data["score"] <= 1.0
-    assert data["difficulty"] == "easy"
 
 
 def test_unknown_grade_task_returns_404():
@@ -39,10 +50,14 @@ def test_unknown_grade_task_returns_404():
 
 
 def test_step_endpoint_contract():
-    client.post("/reset")
+    reset_data = client.post("/reset", json={"task": "basic_day_planning"}).json()
+    sid = reset_data["session_id"]
     r = client.post(
         "/step",
-        json={"tool": "Email.list_recent", "params": {"time_window": "today"}},
+        json={
+            "session_id": sid,
+            "action": {"tool": "Email.list_recent", "params": {"time_window": "today"}},
+        },
     )
     assert r.status_code == 200
     data = r.json()

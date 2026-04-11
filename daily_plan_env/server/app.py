@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import json
 import os
+import uuid
+from typing import Any
 
 from fastapi import FastAPI, WebSocket
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -10,126 +13,214 @@ from daily_plan_env.server.daily_plan_environment import DailyPlanEnvironment
 from daily_plan_env.tasks import TASKS
 
 app = FastAPI(title="Daily Plan Synthesis Environment", version="1.0.0")
-env = DailyPlanEnvironment()
-ENABLE_WEB_INTERFACE = os.getenv("ENABLE_WEB_INTERFACE", "true").lower() in {
-    "1",
-    "true",
-    "yes",
-}
+ENABLE_WEB_INTERFACE = os.getenv("ENABLE_WEB_INTERFACE", "true").lower() in {"1", "true", "yes"}
+
+# Session registry required by the task/grade evaluator flow.
+_sessions: dict[str, DailyPlanEnvironment] = {}
+
+
+def _new_session(task_name: str) -> tuple[str, DailyPlanEnvironment]:
+    session_id = str(uuid.uuid4())
+    env = DailyPlanEnvironment(task_name=task_name)
+    _sessions[session_id] = env
+    return session_id, env
 
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "env": "daily-plan-env"}
+    return {"status": "healthy", "active_sessions": len(_sessions)}
 
 
 @app.post("/reset")
 async def http_reset(body: dict | None = None):
     payload = body or {}
-    task_name = payload.get("task")
+    task_name = payload.get("task", DailyPlanEnvironment.DEFAULT_TASK)
+    # Preserve provided session_id if caller wants to reuse it.
+    session_id = payload.get("session_id") or str(uuid.uuid4())
+
+    env = DailyPlanEnvironment(task_name=task_name)
+    _sessions[session_id] = env
     obs, info = await env.reset(task=task_name)
-    return {"observation": obs.model_dump(), "info": info}
+
+    return {
+        "observation": obs.model_dump(),
+        "info": {**info, "session_id": session_id},
+        "session_id": session_id,
+    }
 
 
 @app.post("/step")
-async def http_step(action: DailyPlanAction):
+async def http_step(payload: dict):
+    # New contract: {session_id, action}; backwards compatibility: direct action object.
+    if "session_id" in payload and "action" in payload:
+        session_id = payload.get("session_id")
+        if not session_id or session_id not in _sessions:
+            return JSONResponse(
+                status_code=400,
+                content={"error": "Invalid or missing session_id. Call /reset first."},
+            )
+        action = DailyPlanAction(**payload["action"])
+        env = _sessions[session_id]
+    else:
+        if not _sessions:
+            return JSONResponse(
+                status_code=400,
+                content={"error": "No active session. Call /reset first."},
+            )
+        session_id, env = next(reversed(_sessions.items()))
+        action = DailyPlanAction(**payload)
+
     obs, reward, done, info = await env.step(action)
     return {
         "observation": obs.model_dump(),
         "reward": reward,
         "done": done,
-        "info": info,
+        "info": {**info, "session_id": session_id},
     }
 
 
 @app.get("/state")
-async def http_state():
-    state = await env.state()
-    return state.model_dump()
-
-
-@app.websocket("/reset")
-async def ws_reset(websocket: WebSocket):
-    await websocket.accept()
-    try:
-        obs, info = await env.reset()
-        await websocket.send_json({"observation": obs.model_dump(), "info": info})
-    except Exception as e:
-        await websocket.send_json({"error": str(e)})
-    finally:
-        await websocket.close()
-
-
-@app.websocket("/step")
-async def ws_step(websocket: WebSocket):
-    await websocket.accept()
-    try:
-        data = await websocket.receive_json()
-        action = DailyPlanAction(**data)
-        obs, reward, done, info = await env.step(action)
-        await websocket.send_json(
-            {
-                "observation": obs.model_dump(),
-                "reward": reward,
-                "done": done,
-                "info": info,
-            }
-        )
-    except Exception as e:
-        await websocket.send_json({"error": str(e)})
-    finally:
-        await websocket.close()
-
-
-@app.websocket("/state")
-async def ws_state(websocket: WebSocket):
-    await websocket.accept()
-    try:
+async def http_state(session_id: str | None = None):
+    if session_id:
+        if session_id not in _sessions:
+            return JSONResponse(status_code=404, content={"error": "Session not found"})
+        state = await _sessions[session_id].state()
+        env = _sessions[session_id]
+    else:
+        if not _sessions:
+            return JSONResponse(status_code=400, content={"error": "No active session"})
+        _, env = next(reversed(_sessions.items()))
         state = await env.state()
-        await websocket.send_json(state.model_dump())
-    except Exception as e:
-        await websocket.send_json({"error": str(e)})
-    finally:
-        await websocket.close()
+
+    data = state.model_dump()
+    data["task"] = env._task_name
+    data["task_difficulty"] = DailyPlanEnvironment.TASKS[env._task_name]["difficulty"]
+    return data
 
 
 @app.get("/tasks")
 async def list_tasks():
-    return [
-        {"name": t.name, "description": t.description, "difficulty": t.difficulty}
-        for t in TASKS
-    ]
+    tasks = []
+    for task_id, task_meta in DailyPlanEnvironment.TASKS.items():
+        tasks.append(
+            {
+                "task_id": task_id,
+                "name": task_meta["name"],
+                "difficulty": task_meta["difficulty"],
+                "description": task_meta["description"],
+                "max_steps": task_meta["max_steps"],
+                "score_range": [0.0, 1.0],
+            }
+        )
+    return {"tasks": tasks, "total": len(tasks)}
+
+
+@app.get("/grade")
+async def grade_session(session_id: str):
+    if session_id not in _sessions:
+        return JSONResponse(status_code=404, content={"error": "Session not found or already closed"})
+
+    env = _sessions[session_id]
+    if not env._committed:
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Plan not committed yet. Call Env.commit_plan first."},
+        )
+
+    return {
+        "session_id": session_id,
+        "task": env._task_name,
+        "score": env._last_grade,
+        "committed": env._committed,
+        "steps_taken": env._state.step_count if env._state else 0,
+    }
 
 
 @app.post("/grade/{task_name}")
 async def grade_task(task_name: str):
+    # Backwards-compatible endpoint used by existing tests.
     task = next((t for t in TASKS if t.name == task_name), None)
     if not task:
         return JSONResponse({"error": f"Unknown task: {task_name}"}, status_code=404)
-    try:
-        state = await env.state()
-        score = task.grader(state)
-        return {"task": task_name, "score": score, "difficulty": task.difficulty}
-    except Exception as e:
-        return JSONResponse({"error": str(e)}, status_code=500)
+
+    if not _sessions:
+        return JSONResponse({"error": "No active session"}, status_code=400)
+
+    _, env = next(reversed(_sessions.items()))
+    state = await env.state()
+    score = task.grader(state)
+    return {"task": task_name, "score": score, "difficulty": task.difficulty}
 
 
-@app.get("/grade")
-async def grade_summary():
+@app.post("/close")
+async def close_session(body: dict | None = None):
+    payload = body or {}
+    session_id = payload.get("session_id")
+    if session_id and session_id in _sessions:
+        _sessions.pop(session_id, None)
+        return {"closed": session_id}
+    return {"closed": None}
+
+
+@app.websocket("/ws")
+async def ws_env(websocket: WebSocket):
+    await websocket.accept()
+    session_id, env = _new_session(DailyPlanEnvironment.DEFAULT_TASK)
     try:
-        state = await env.state()
-        summary_score = min(1.0, max(0.0, float(state.score + 2.0) / 7.0))
-        return {
-            "summary": {"score": summary_score, "pass": summary_score >= 0.5},
-            "details": {
-                "tasks_completed": state.tasks_completed,
-                "emails_triaged": state.emails_triaged,
-                "bookings_made": state.bookings_made,
-                "step_count": state.step_count,
-            },
-        }
-    except Exception as e:
-        return JSONResponse({"error": str(e)}, status_code=500)
+        while True:
+            raw = await websocket.receive_text()
+            msg = json.loads(raw)
+            msg_type = msg.get("type")
+            payload = msg.get("payload", {})
+
+            if msg_type == "reset":
+                task_name = payload.get("task", DailyPlanEnvironment.DEFAULT_TASK)
+                env = DailyPlanEnvironment(task_name=task_name)
+                _sessions[session_id] = env
+                obs, info = await env.reset(task=task_name)
+                await websocket.send_text(
+                    json.dumps(
+                        {
+                            "type": "reset",
+                            "observation": obs.model_dump(),
+                            "info": {**info, "session_id": session_id},
+                        }
+                    )
+                )
+
+            elif msg_type == "step":
+                action = DailyPlanAction(**payload)
+                obs, reward, done, info = await env.step(action)
+                await websocket.send_text(
+                    json.dumps(
+                        {
+                            "type": "step",
+                            "observation": obs.model_dump(),
+                            "reward": reward,
+                            "done": done,
+                            "info": {**info, "session_id": session_id},
+                        }
+                    )
+                )
+
+            elif msg_type == "state":
+                state = await env.state()
+                await websocket.send_text(json.dumps({"type": "state", "state": state.model_dump()}))
+
+            elif msg_type == "grade":
+                await websocket.send_text(
+                    json.dumps({"type": "grade", "score": env.grade_episode(), "task": env._task_name})
+                )
+
+            elif msg_type == "close":
+                _sessions.pop(session_id, None)
+                await websocket.send_text(json.dumps({"type": "close", "closed": True}))
+                break
+
+            else:
+                await websocket.send_text(json.dumps({"type": "error", "message": f"Unknown message type: {msg_type}"}))
+    finally:
+        _sessions.pop(session_id, None)
 
 
 @app.get("/web", response_class=HTMLResponse)
@@ -162,6 +253,12 @@ WEB_UI_HTML = """
     <div class="panel">
         <div class="left">
             <h3>Agent Controls</h3>
+            <label>Task:</label>
+            <select id="task">
+                <option value="basic_day_planning">easy - basic_day_planning</option>
+                <option value="constraint_aware_planning">medium - constraint_aware_planning</option>
+                <option value="adaptive_replanning" selected>hard - adaptive_replanning</option>
+            </select>
             <button onclick="doReset()">Reset Episode</button>
             <button onclick="doState()">Get State</button>
             <br><br>
@@ -170,13 +267,6 @@ WEB_UI_HTML = """
             <br>
             <button onclick="doStep()">Step</button>
             <button onclick="commitPlan()">Commit Plan</button>
-            <br><br>
-            <h4>Quick Actions:</h4>
-            <button onclick="setAction('Email.list_recent', {time_window:'today'})">List Emails</button>
-            <button onclick="setAction('Cal.list', {day:'today'})">List Calendar</button>
-            <button onclick="setAction('Tasks.list', {filter:'critical'})">Critical Tasks</button>
-            <button onclick="setAction('Bookings.search', {kind:'room', time_window:'10:00-12:00'})">Search Rooms</button>
-            <button onclick="setAction('Env.get_tool_catalog', {})">Tool Catalog</button>
         </div>
         <div class="right">
             <h3>Observation / State</h3>
@@ -189,6 +279,7 @@ WEB_UI_HTML = """
     <script>
         const base = window.location.origin;
         let stepCount = 0;
+        let sessionId = null;
         function log(msg) {
             const el = document.getElementById('log');
             el.textContent = msg + "\\n" + el.textContent;
@@ -202,10 +293,12 @@ WEB_UI_HTML = """
         }
         async function doReset() {
             stepCount = 0;
-            const r = await fetch(base + '/reset', {method: 'POST'});
+            const task = document.getElementById('task').value;
+            const r = await fetch(base + '/reset', {method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({task})});
             const data = await r.json();
+            sessionId = data.session_id;
             document.getElementById('output').textContent = JSON.stringify(data, null, 2);
-            log('[RESET] New episode started');
+            log('[RESET] New episode started: ' + task);
         }
         async function doStep() {
             try {
@@ -215,7 +308,7 @@ WEB_UI_HTML = """
                 const r = await fetch(base + '/step', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify(action)
+                    body: JSON.stringify({session_id: sessionId, action})
                 });
                 const data = await r.json();
                 document.getElementById('output').textContent = JSON.stringify(data, null, 2);
@@ -225,7 +318,7 @@ WEB_UI_HTML = """
             }
         }
         async function doState() {
-            const r = await fetch(base + '/state');
+            const r = await fetch(base + '/state?session_id=' + encodeURIComponent(sessionId || ''));
             const data = await r.json();
             document.getElementById('output').textContent = JSON.stringify(data, null, 2);
             log('[STATE] step=' + (data.step_count || 0) + ' score=' + (data.score || 0).toFixed(3));

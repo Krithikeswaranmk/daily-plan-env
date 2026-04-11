@@ -179,7 +179,35 @@ CAL_TEMPLATES = [
 
 
 class DailyPlanEnvironment:
-    def __init__(self):
+    TASKS = {
+        "basic_day_planning": {
+            "task_id": "basic_day_planning",
+            "name": "Basic Day Planning",
+            "difficulty": "easy",
+            "description": "Build a feasible plan with no shock event.",
+            "max_steps": 12,
+        },
+        "constraint_aware_planning": {
+            "task_id": "constraint_aware_planning",
+            "name": "Constraint-Aware Planning",
+            "difficulty": "medium",
+            "description": "Avoid protected windows and handle critical items.",
+            "max_steps": 16,
+        },
+        "adaptive_replanning": {
+            "task_id": "adaptive_replanning",
+            "name": "Adaptive Replanning",
+            "difficulty": "hard",
+            "description": "Handle a guaranteed mid-episode shock event.",
+            "max_steps": 20,
+        },
+    }
+    DEFAULT_TASK = "adaptive_replanning"
+
+    def __init__(self, task_name: str = DEFAULT_TASK):
+        if task_name not in self.TASKS:
+            task_name = self.DEFAULT_TASK
+        self._task_name = task_name
         self._state: Optional[DailyPlanState] = None
         self._emails: list[EmailItem] = []
         self._calendar: list[CalendarEvent] = []
@@ -187,12 +215,18 @@ class DailyPlanEnvironment:
         self._bookings: list[BookingOption] = []
         self._shock_event: Optional[str] = None
         self._shock_revealed: bool = False
+        self._shock_step: Optional[int] = None
+        self._shock_handled: bool = False
         self._accumulated_reward: float = 0.0
         self._critical_tasks_done: int = 0
         self._emails_triaged: int = 0
         self._bookings_made: int = 0
         self._labeled_threads: set[str] = set()
         self._replied_threads: set[str] = set()
+        self._critical_email_ids: set[str] = set()
+        self._constraint_windows: list[tuple[str, str]] = []
+        self._committed: bool = False
+        self._last_grade: float = 0.0
         self._catalog = [
             "Email.list_recent",
             "Email.get",
@@ -210,6 +244,21 @@ class DailyPlanEnvironment:
             "Env.commit_plan",
         ]
 
+    @staticmethod
+    def _to_minutes(hhmm: str) -> int:
+        h, m = hhmm.split(":")
+        return int(h) * 60 + int(m)
+
+    def _window_overlap(self, start: str, end: str) -> bool:
+        s = self._to_minutes(start)
+        e = self._to_minutes(end)
+        for ws, we in self._constraint_windows:
+            wsm = self._to_minutes(ws)
+            wem = self._to_minutes(we)
+            if s < wem and e > wsm:
+                return True
+        return False
+
     def _noisy_tasks(self) -> list[TaskItem]:
         noisy = []
         for t in self._tasks:
@@ -217,9 +266,7 @@ class DailyPlanEnvironment:
             data["estimated_effort_hours"] = round(
                 max(0.1, t.estimated_effort_hours * random.uniform(0.8, 1.2)), 1
             )
-            noisy.append(
-                TaskItem(**data)
-            )
+            noisy.append(TaskItem(**data))
         return noisy
 
     def _partial_emails(self) -> list[EmailItem]:
@@ -244,7 +291,19 @@ class DailyPlanEnvironment:
             if random.random() < 0.2:
                 booking.available = not booking.available
 
+    def _task_config(self, task_name: str) -> tuple[int, int, int, bool, list[tuple[str, str]], str]:
+        if task_name == "basic_day_planning":
+            return 5, 3, 1, False, [("12:30", "13:30")], "light"
+        if task_name == "constraint_aware_planning":
+            return 6, 4, 2, False, [("12:30", "13:30"), ("19:30", "21:00")], "medium"
+        return 7, 5, random.randint(2, 3), True, [("12:00", "13:00"), ("17:30", "19:00")], "heavy"
+
     async def reset(self, task: Optional[str] = None) -> tuple[DailyPlanObservation, dict]:
+        if task and task in self.TASKS:
+            self._task_name = task
+        elif task and task not in self.TASKS:
+            self._task_name = self.DEFAULT_TASK
+
         episode_id = str(uuid.uuid4())[:8]
         self._accumulated_reward = 0.0
         self._critical_tasks_done = 0
@@ -253,34 +312,44 @@ class DailyPlanEnvironment:
         self._labeled_threads = set()
         self._replied_threads = set()
         self._shock_revealed = False
+        self._shock_handled = False
+        self._committed = False
+        self._last_grade = 0.0
 
-        n_emails = random.randint(5, 8)
+        n_emails, n_tasks, n_critical_emails, shock_always, windows, day_load = self._task_config(self._task_name)
+        self._constraint_windows = windows
+
         selected_emails = random.sample(EMAIL_TEMPLATES, n_emails)
         self._emails = [
             EmailItem(thread_id=f"t{i:03d}", **{k: v for k, v in e.items()})
             for i, e in enumerate(selected_emails)
         ]
 
-        day_load = random.choice(["light", "medium", "heavy"])
+        critical_candidates = [e.thread_id for e in self._emails if e.sender_role in {"manager", "client"}]
+        if len(critical_candidates) < n_critical_emails:
+            critical_candidates = [e.thread_id for e in self._emails]
+        self._critical_email_ids = set(random.sample(critical_candidates, k=min(n_critical_emails, len(critical_candidates))))
+
         cal_count = {"light": 2, "medium": 4, "heavy": 6}[day_load]
         self._calendar = [
             CalendarEvent(event_id=f"e{i:03d}", tags=[], **{k: v for k, v in c.items()})
             for i, c in enumerate(CAL_TEMPLATES[:cal_count])
         ]
 
-        n_tasks = random.randint(4, 8)
         selected_tasks = random.sample(TASK_TEMPLATES, n_tasks)
-        critical_indexes = random.sample(range(n_tasks), k=min(2, max(1, n_tasks // 4)))
         self._tasks = []
         for i, t in enumerate(selected_tasks):
-            priority = "critical" if i in critical_indexes else t["priority"]
+            if self._task_name == "basic_day_planning":
+                priority = ["high", "med", "low"][i % 3]
+            elif self._task_name == "constraint_aware_planning" and i == 0:
+                priority = "critical"
+            else:
+                priority = t["priority"]
             self._tasks.append(
                 TaskItem(
                     task_id=f"tk{i:03d}",
                     status="open",
-                    estimated_effort_hours=round(
-                        t["estimated_effort_hours"] * random.uniform(0.8, 1.2), 1
-                    ),
+                    estimated_effort_hours=round(t["estimated_effort_hours"] * random.uniform(0.8, 1.2), 1),
                     priority=priority,
                     due=t["due"],
                     title=t["title"],
@@ -288,38 +357,23 @@ class DailyPlanEnvironment:
             )
 
         self._bookings = [
-            BookingOption(
-                option_id="b001",
-                kind="room",
-                time_window="10:00-11:00",
-                available=True,
-            ),
-            BookingOption(
-                option_id="b002",
-                kind="call_link",
-                time_window="14:00-15:00",
-                available=True,
-            ),
-            BookingOption(
-                option_id="b003",
-                kind="ride",
-                time_window="18:00-19:00",
-                available=True,
-            ),
-            BookingOption(
-                option_id="b004",
-                kind="room",
-                time_window="15:00-16:00",
-                available=random.choice([True, False]),
-            ),
+            BookingOption(option_id="b001", kind="room", time_window="10:00-11:00", available=True),
+            BookingOption(option_id="b002", kind="call_link", time_window="14:00-15:00", available=True),
+            BookingOption(option_id="b003", kind="ride", time_window="18:00-19:00", available=True),
+            BookingOption(option_id="b004", kind="room", time_window="15:00-16:00", available=random.choice([True, False])),
         ]
 
-        self._shock_event = random.choice(SHOCK_EVENTS) if random.random() < 0.3 else None
+        if shock_always:
+            self._shock_event = random.choice(SHOCK_EVENTS)
+            self._shock_step = random.randint(4, min(10, self.TASKS[self._task_name]["max_steps"] - 4))
+        else:
+            self._shock_event = None
+            self._shock_step = None
 
         self._state = DailyPlanState(
             episode_id=episode_id,
             step_count=0,
-            max_steps=18,
+            max_steps=self.TASKS[self._task_name]["max_steps"],
             done=False,
             score=0.0,
             day_load=day_load,
@@ -330,21 +384,52 @@ class DailyPlanEnvironment:
             calendar_events=self._calendar,
             tasks=self._noisy_tasks(),
             booking_options=[],
-            last_action_result="Episode started. Synthesize today's plan.",
+            last_action_result=f"Episode started. Task: {self._task_name}",
             committed=False,
             step=0,
             day_load=day_load,
             shock_event=None,
             tool_catalog=[],
         )
-        info = {"episode_id": episode_id}
-        if task:
-            info["task"] = task
+        info = {
+            "episode_id": episode_id,
+            "task": self._task_name,
+            "task_difficulty": self.TASKS[self._task_name]["difficulty"],
+        }
         return obs, info
 
-    async def step(
-        self, action: DailyPlanAction
-    ) -> tuple[DailyPlanObservation, float, bool, dict]:
+    def grade_episode(self) -> float:
+        if not self._committed or self._state is None:
+            return 0.0
+
+        feasibility = 1.0 if not self._has_calendar_conflicts() else 0.5
+
+        handled_critical_emails = 0
+        for tid in self._critical_email_ids:
+            if tid in self._labeled_threads or tid in self._replied_threads:
+                handled_critical_emails += 1
+        criticality = handled_critical_emails / max(1, len(self._critical_email_ids))
+
+        violation_count = 0
+        for ev in self._calendar:
+            if self._window_overlap(ev.start, ev.end):
+                violation_count += 1
+        no_violations = max(0.0, 1.0 - 0.35 * violation_count)
+
+        has_plan = 1.0 if (len(self._calendar) > 0 and len(self._tasks) > 0) else 0.0
+        shock_handled = 1.0 if (self._shock_event and self._shock_handled) else 0.0
+
+        if self._task_name == "basic_day_planning":
+            score = 0.5 * feasibility + 0.3 * criticality + 0.1 * has_plan + 0.1 * no_violations
+        elif self._task_name == "constraint_aware_planning":
+            score = 0.2 * feasibility + 0.45 * criticality + 0.35 * no_violations
+        else:
+            score = 0.25 * feasibility + 0.35 * criticality + 0.25 * no_violations + 0.15 * shock_handled
+
+        self._last_grade = round(max(0.0, min(1.0, score)), 4)
+        return self._last_grade
+
+    async def step(self, action: DailyPlanAction) -> tuple[DailyPlanObservation, float, bool, dict]:
         if self._state is None:
             raise RuntimeError("Call reset() before step()")
 
@@ -356,11 +441,9 @@ class DailyPlanEnvironment:
         exposed_catalog: list[str] = []
 
         shock = None
-        if self._shock_event and step >= 3 and not self._shock_revealed:
+        if self._shock_event and self._shock_step and step >= self._shock_step:
             shock = self._shock_event
             self._shock_revealed = True
-        elif self._shock_event and self._shock_revealed:
-            shock = self._shock_event
 
         tool = action.tool
         params = action.params
@@ -396,10 +479,7 @@ class DailyPlanEnvironment:
                     self._labeled_threads.add(tid)
                     self._emails_triaged += 1
                     reward = 0.05
-                    if email.sender_role in ("manager", "client") and label.upper() in {
-                        "CRITICAL",
-                        "URGENT",
-                    }:
+                    if tid in self._critical_email_ids and label.upper() == "CRITICAL":
                         reward += 0.05
                     result_msg = f"Labeled {tid} as {label}"
                 else:
@@ -417,6 +497,8 @@ class DailyPlanEnvironment:
                 if tid not in self._replied_threads:
                     self._replied_threads.add(tid)
                     email.unread = False
+                    if self._shock_event and any(k in text.lower() for k in ["crisis", "urgent", "shock", "outage"]):
+                        self._shock_handled = True
                     reward = 0.1
                     result_msg = f"Reply sent to {tid}"
                 else:
@@ -450,8 +532,14 @@ class DailyPlanEnvironment:
                     tags=tags,
                 )
                 self._calendar.append(new_event)
-                reward = 0.1
-                result_msg = f"Event created: {title} at {start}"
+                if self._window_overlap(start, end):
+                    reward = -1.5
+                    result_msg = f"Event overlaps with protected time: {start}-{end}"
+                else:
+                    reward = 0.15
+                    result_msg = f"Event created: {title} at {start}"
+                if self._shock_event and any(k in title.lower() for k in ["crisis", "urgent", "outage", "emergency"]):
+                    self._shock_handled = True
             else:
                 result_msg = "ERROR: missing start/end/title"
                 reward = -0.05
@@ -463,16 +551,13 @@ class DailyPlanEnvironment:
             event = next((e for e in self._calendar if e.event_id == eid), None)
             if event:
                 if event.movable and new_start and new_end:
-                    if any(
-                        e.event_id != eid and e.start == new_start
-                        for e in self._calendar
-                    ):
+                    if any(e.event_id != eid and e.start == new_start for e in self._calendar):
                         result_msg = f"ERROR: Slot {new_start}-{new_end} conflicts"
                         reward = -0.1
                     else:
                         event.start = new_start
                         event.end = new_end
-                        reward = 0.05
+                        reward = -1.5 if self._window_overlap(new_start, new_end) else 0.05
                         result_msg = f"Moved {eid} to {new_start}-{new_end}"
                 elif not event.movable:
                     result_msg = f"ERROR: Event {eid} is not movable"
@@ -507,9 +592,10 @@ class DailyPlanEnvironment:
                     due=due,
                     status="open",
                     estimated_effort_hours=1.0,
+                    origin_thread_id=params.get("origin_thread_id"),
                 )
                 self._tasks.append(new_task)
-                reward = 0.05
+                reward = 0.1 if (new_task.origin_thread_id in self._critical_email_ids) else 0.05
                 result_msg = f"Task created: {title}"
             else:
                 result_msg = "ERROR: missing title"
@@ -542,14 +628,7 @@ class DailyPlanEnvironment:
 
         elif tool == "Bookings.search":
             kind = params.get("kind", "")
-            time_window = params.get("time_window", "")
-            available = [
-                b
-                for b in self._bookings
-                if b.available and (not kind or b.kind == kind)
-            ]
-            if time_window:
-                available = [b for b in available if b.time_window == time_window or True]
+            available = [b for b in self._bookings if b.available and (not kind or b.kind == kind)]
             result_msg = f"Found {len(available)} booking options"
             reward = 0.03
 
@@ -584,14 +663,17 @@ class DailyPlanEnvironment:
                 terminal_reward += 0.5
             if not self._has_calendar_conflicts():
                 terminal_reward += 0.3
-            if self._shock_event and len(self._replied_threads) == 0 and self._critical_tasks_done == 0:
+            if self._shock_event and not self._shock_handled:
                 terminal_reward -= 0.5
             reward = terminal_reward
             done = True
+            self._committed = True
+            self._last_grade = self.grade_episode()
             result_msg = (
                 "Plan committed. Terminal reward: "
                 f"{terminal_reward:.2f}. critical_done={self._critical_tasks_done}, "
                 f"triaged={self._emails_triaged}, booked={self._bookings_made}"
+                f" | Task score: {self._last_grade:.4f}"
             )
 
         else:
@@ -625,10 +707,7 @@ class DailyPlanEnvironment:
         self._state.bookings_made = self._bookings_made
         self._state.plan_committed = done
 
-        return obs, reward, done, {
-            "step": step,
-            "accumulated_reward": self._accumulated_reward,
-        }
+        return obs, reward, done, {"step": step, "accumulated_reward": self._accumulated_reward}
 
     async def state(self) -> DailyPlanState:
         if self._state is None:

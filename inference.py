@@ -20,6 +20,8 @@ ENV_NAME = "daily_plan_env"
 MAX_STEPS = 18
 TEMPERATURE = 0.3
 MAX_TOKENS = 400
+SUCCESS_SCORE_THRESHOLD = 0.4
+TASKS_TO_RUN = ["basic_day_planning", "constraint_aware_planning", "adaptive_replanning"]
 
 SYSTEM_PROMPT = textwrap.dedent(
     """
@@ -115,21 +117,14 @@ def _get_model_action(client: OpenAI, obs: DailyPlanObservation, step: int) -> D
         return _fallback_action(step)
 
 
-async def main() -> None:
-    if not HF_TOKEN:
-        raise RuntimeError("HF_TOKEN environment variable is required")
-
-    client = OpenAI(base_url=API_BASE_URL, api_key=HF_TOKEN)
-
+async def run_task(client: OpenAI, task_name: str) -> tuple[bool, int, float, List[float]]:
     rewards: List[float] = []
     steps_taken = 0
     score = 0.0
     success = False
 
-    log_start(task=TASK_NAME, env=ENV_NAME, model=MODEL_NAME)
-
     async with DailyPlanEnv(base_url=ENV_SERVER_URL) as env:
-        obs, _ = await env.reset()
+        obs, _ = await env.reset(task=task_name)
 
         for step in range(1, MAX_STEPS + 1):
             action = _get_model_action(client, obs, step)
@@ -137,7 +132,7 @@ async def main() -> None:
 
             error_msg = None
             try:
-                obs, reward, done, info = await env.step(action)
+                obs, reward, done, _ = await env.step(action)
             except Exception as e:
                 reward = 0.0
                 done = False
@@ -154,7 +149,6 @@ async def main() -> None:
                     shock_event=None,
                     tool_catalog=[],
                 )
-                info = {}
 
             if not error_msg and obs.last_action_result.startswith("ERROR"):
                 error_msg = obs.last_action_result
@@ -166,14 +160,28 @@ async def main() -> None:
             if done:
                 break
 
-        # Normalize cumulative reward into [0, 1] for stable score reporting.
-        max_possible = 5.0
-        min_possible = -2.0
-        raw_total = sum(rewards)
-        score = max(0.0, min(1.0, (raw_total - min_possible) / (max_possible - min_possible)))
-        success = score >= 0.5
+        try:
+            score = await env.grade()
+        except Exception:
+            max_possible = 1.0 + MAX_STEPS * 0.2
+            raw_rewards = sum(rewards)
+            score = max(0.0, min(1.0, (raw_rewards + 1.0) / (max_possible + 1.0)))
 
-    log_end(success=success, steps=steps_taken, score=score, rewards=rewards)
+        success = score >= SUCCESS_SCORE_THRESHOLD
+
+    return success, steps_taken, score, rewards
+
+
+async def main() -> None:
+    if not HF_TOKEN:
+        raise RuntimeError("HF_TOKEN environment variable is required")
+
+    client = OpenAI(base_url=API_BASE_URL, api_key=HF_TOKEN)
+
+    for task_name in TASKS_TO_RUN:
+        log_start(task=task_name, env=ENV_NAME, model=MODEL_NAME)
+        success, steps_taken, score, rewards = await run_task(client, task_name)
+        log_end(success=success, steps=steps_taken, score=score, rewards=rewards)
 
 
 if __name__ == "__main__":
