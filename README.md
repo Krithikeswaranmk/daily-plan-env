@@ -52,15 +52,20 @@ Bookings.search, Bookings.book, Env.get_tool_catalog, Env.commit_plan
 
 ### Reward Function
 - Per-step: +0.05-0.15 for useful actions, -0.05-0.1 for errors/redundancy
-- Terminal (on commit): +1.0 critical task done, +0.5 emails triaged,
-  +0.5 booking made, +0.3 no conflicts, -0.5 unhandled shock
+
+**Terminal reward at commit (per task):**
+- `basic_day_planning`: `0.5xfeasibility + 0.3xcriticality_emails + 0.1xhas_plan + 0.1xno_violations`
+- `constraint_aware_planning`: `0.2xfeasibility + 0.45xcriticality + 0.35xno_violations`
+- `adaptive_replanning`: `0.25xfeasibility + 0.35xcriticality + 0.25xno_violations + 0.15xshock_handled`
+
+All scores normalized to **[0.0, 1.0]**. Retrieved via `GET /grade?session_id=<id>`.
 
 ### Tasks (Graded)
-| Task | Difficulty | Description |
-|------|-----------|-------------|
-| email_triage | Easy | Triage 2+ emails |
-| task_and_triage | Medium | Complete critical task + triage 2 emails |
-| full_daily_plan | Hard | Full plan within 15 steps |
+| Task ID | Difficulty | Max Steps | Description |
+|---------|-----------|-----------|-------------|
+| `basic_day_planning` | Easy | 12 | Build a valid plan from emails and tasks. No shock event. |
+| `constraint_aware_planning` | Medium | 16 | Avoid hidden constraint windows + handle 2 critical emails. |
+| `adaptive_replanning` | Hard | 20 | Handle a guaranteed mid-episode shock event under hidden constraints. |
 
 ## Setup
 
