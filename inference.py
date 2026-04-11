@@ -3,103 +3,83 @@ inference.py — OpenEnv Hackathon Inference Script
 Daily Plan Synthesis Environment
 
 REQUIRED ENV VARS (evaluator provides these):
-    API_BASE_URL  — LLM endpoint  (default: http://localhost:8000/v1)
-  MODEL_NAME    — Model id       (default: Qwen/Qwen2.5-72B-Instruct)
-  HF_TOKEN      — HF API key     (used for LLM calls; falls back gracefully if absent)
-  ENV_SERVER_URL — Server URL    (default: http://localhost:8000)
+    API_BASE_URL     — LLM proxy endpoint  (injected by validator)
+    API_KEY          — LiteLLM proxy key   (injected by validator)
+    MODEL_NAME       — Model id            (default: Qwen/Qwen2.5-72B-Instruct)
+    ENV_SERVER_URL   — Server URL          (default: http://localhost:8000)
+    IMAGE_NAME       — Docker image name   (optional)
 
 STDOUT FORMAT (strictly followed — do not change):
-  [START] task=<n> env=<benchmark> model=<model>
-  [STEP]  step=<n> action=<json> reward=<0.00> done=<true|false> error=<msg|null>
-  [END]   success=<true|false> steps=<n> score=<0.000> rewards=<r1,r2,...>
+    [START] task=<n> env=<benchmark> model=<model>
+    [STEP]  step=<n> action=<json> reward=<0.00> done=<true|false> error=<msg|null>
+    [END]   success=<true|false> steps=<n> score=<0.000> rewards=<r1,r2,...>
 """
 from __future__ import annotations
 
 import asyncio
 import json
 import os
+import sys
 import textwrap
-from typing import Any, List, Optional
+from typing import List, Optional
 
-import httpx
-
-try:
-    from openai import OpenAI
-except Exception:
-    OpenAI = None
+from openai import OpenAI
 
 from daily_plan_env.client import DailyPlanEnv
 from daily_plan_env.models import DailyPlanAction, DailyPlanObservation
 
 # ── Configuration ──────────────────────────────────────────────────────────────
-API_BASE_URL = os.environ["API_BASE_URL"]
-MODEL_NAME: str = os.getenv("MODEL_NAME", "Qwen/Qwen2.5-72B-Instruct")
-# Evaluator injects API_KEY for LiteLLM proxy usage.
-API_KEY = os.environ["API_KEY"]
-ENV_SERVER_URL: str = os.getenv("ENV_SERVER_URL", "http://localhost:8000")
-LOCAL_IMAGE_NAME: Optional[str] = os.getenv("LOCAL_IMAGE_NAME") or os.getenv("IMAGE_NAME")
+# Evaluator injects these two — use os.environ[] (hard brackets) so a missing
+# var fails loudly rather than silently routing to the wrong provider.
+API_BASE_URL: str = os.environ["API_BASE_URL"]
+API_KEY: str = os.environ["API_KEY"]
 
-ENV_NAME = "daily_plan_env"
+MODEL_NAME: str = os.getenv("MODEL_NAME", "Qwen/Qwen2.5-72B-Instruct")
+IMAGE_NAME: Optional[str] = os.getenv("IMAGE_NAME") or os.getenv("LOCAL_IMAGE_NAME")
+ENV_SERVER_URL: str = os.getenv("ENV_SERVER_URL", "http://localhost:8000")
+
+TASK_NAME: str = os.getenv("DAILY_PLAN_TASK", "daily_plan_synthesis")
+BENCHMARK: str = os.getenv("DAILY_PLAN_BENCHMARK", "daily_plan_env")
+
 MAX_STEPS = 18
 TEMPERATURE = 0.3
 MAX_TOKENS = 400
-SUCCESS_SCORE_THRESHOLD = 0.4
-TASKS_TO_RUN = ["basic_day_planning", "constraint_aware_planning", "adaptive_replanning"]
+SUCCESS_SCORE_THRESHOLD = 0.5
 
 SYSTEM_PROMPT = textwrap.dedent("""
-You are an expert daily plan synthesis agent. Build a feasible daily plan.
+You are an expert daily plan synthesis agent. Your job is to build a feasible,
+constraint-aware daily plan for a user using the available tools.
 
-Tools available (return exactly one JSON action per turn):
+Available tools (return exactly one JSON action per turn):
 {"tool": "Email.list_recent", "params": {"time_window": "today", "filters": {"unread": true}}}
 {"tool": "Email.get", "params": {"thread_id": "<id>"}}
-{"tool": "Email.add_label", "params": {"thread_id": "<id>", "label": "CRITICAL"}}
+{"tool": "Email.add_label", "params": {"thread_id": "<id>", "label": "CRITICAL|WORK|SOCIAL|FYI|LATER"}}
 {"tool": "Email.send_reply", "params": {"thread_id": "<id>", "text": "<reply>"}}
 {"tool": "Cal.list", "params": {"day": "today"}}
-{"tool": "Cal.create_event", "params": {"start": "HH:MM", "end": "HH:MM", "title": "<title>", "tags": ["work"]}}
+{"tool": "Cal.create_event", "params": {"start": "HH:MM", "end": "HH:MM", "title": "<title>", "tags": ["focus"]}}
 {"tool": "Cal.move_event", "params": {"event_id": "<id>", "new_start": "HH:MM", "new_end": "HH:MM"}}
-{"tool": "Tasks.list", "params": {"filter": "all"}}
+{"tool": "Tasks.list", "params": {"filter": "all|open|critical"}}
 {"tool": "Tasks.create", "params": {"title": "<t>", "due": "today", "priority": "high", "origin_thread_id": null}}
 {"tool": "Tasks.update", "params": {"task_id": "<id>", "fields": {"status": "done"}}}
-{"tool": "Bookings.search", "params": {"kind": "room", "time_window": "10:00-12:00"}}
+{"tool": "Bookings.search", "params": {"kind": "room|ride|call_link", "time_window": "HH:MM-HH:MM"}}
 {"tool": "Bookings.book", "params": {"option_id": "<id>"}}
 {"tool": "Env.get_tool_catalog", "params": {}}
 {"tool": "Env.commit_plan", "params": {}}
 
-Strategy: list emails → label critical → create tasks → schedule events → commit.
-Reply ONLY with valid JSON. No explanation.
+Strategy: list emails → label critical ones → create tasks → schedule events → commit plan.
+Reply ONLY with valid JSON. No explanation. No markdown fences.
 """).strip()
 
 
 # ── Structured logging (exact hackathon format) ────────────────────────────────
-def validate_env_config() -> None:
-    """Fail fast if the required proxy env vars are not set."""
-    missing = []
-    if not os.environ.get("API_BASE_URL"):
-        missing.append("API_BASE_URL")
-    if not os.environ.get("API_KEY"):
-        missing.append("API_KEY")
-    if missing:
-        print(
-            f"[WARN] Missing env vars: {', '.join(missing)}. "
-            f"Using fallback values. Calls may not route through the proxy.",
-            flush=True,
-        )
-    key_prefix = API_KEY[:8] if len(API_KEY) >= 8 else API_KEY
-    print(
-        f"[CONFIG] API_BASE_URL={API_BASE_URL} MODEL={MODEL_NAME} "
-        f"API_KEY_PREFIX={key_prefix}...",
-        flush=True,
-    )
-
-
 def log_start(task: str, env: str, model: str) -> None:
     print(f"[START] task={task} env={env} model={model}", flush=True)
 
 
-def log_step(step: int, action_json: str, reward: float, done: bool, error: Optional[str]) -> None:
+def log_step(step: int, action: str, reward: float, done: bool, error: Optional[str]) -> None:
+    error_val = error if error else "null"
     done_val = str(done).lower()
-    error_val = "null" if not error else error.replace("\n", " ").replace("\r", " ")[:120]
-    action_single = " ".join(action_json.replace("\r", " ").replace("\n", " ").split())
+    action_single = action.replace("\n", " ").replace("\r", "")
     print(
         f"[STEP] step={step} action={action_single} reward={reward:.2f} done={done_val} error={error_val}",
         flush=True,
@@ -115,169 +95,142 @@ def log_end(success: bool, steps: int, score: float, rewards: List[float]) -> No
 
 
 # ── Observation → prompt ───────────────────────────────────────────────────────
-def _obs_to_prompt(obs: DailyPlanObservation, step: int, task_name: str) -> str:
-    lines = [f"Step {step}/{MAX_STEPS} | Task: {task_name} | Day load: {obs.day_load}"]
+def obs_to_prompt(obs: DailyPlanObservation, step: int, history: List[str]) -> str:
+    lines = [f"Step {step}/{MAX_STEPS} | Day load: {obs.day_load}"]
     if obs.shock_event:
-        lines.append(f"SHOCK EVENT (handle now): {obs.shock_event}")
+        lines.append(f"\nURGENT SHOCK EVENT: {obs.shock_event}")
     if obs.last_action_result:
-        lines.append(f"Last result: {obs.last_action_result[:200]}")
+        lines.append(f"\nLast result: {obs.last_action_result}")
     if obs.emails:
-        lines.append("Emails:")
+        lines.append("\n=== INBOX ===")
         for e in obs.emails[:5]:
             labels = ",".join(e.labels) if e.labels else "none"
-            lines.append(f"  [{e.thread_id}] {e.sender_role} | {e.subject} | labels={labels}")
-    if obs.tasks:
-        lines.append("Tasks:")
-        for t in obs.tasks[:6]:
-            lines.append(f"  [{t.task_id}] {t.priority} | {t.title} | {t.status}")
+            lines.append(f"  [{e.thread_id}] {e.sender_role.upper()} | {e.subject} | labels={labels} | unread={e.unread}")
     if obs.calendar_events:
-        lines.append("Calendar:")
-        for ev in obs.calendar_events[:6]:
-            lines.append(f"  [{ev.event_id}] {ev.start}-{ev.end} | {ev.title}")
-    if obs.booking_options:
-        lines.append("Bookings available:")
-        for b in obs.booking_options[:3]:
-            lines.append(f"  [{b.option_id}] {b.kind} | {b.time_window}")
-    lines.append("Return one JSON action.")
-    return "\n".join(lines)[:4000]
+        lines.append("\n=== CALENDAR ===")
+        for ev in obs.calendar_events[:10]:
+            lines.append(f"  [{ev.event_id}] {ev.start}-{ev.end} | {ev.title} | movable={ev.movable}")
+    if obs.tasks:
+        lines.append("\n=== TASKS ===")
+        for t in obs.tasks[:6]:
+            lines.append(f"  [{t.task_id}] {t.priority.upper()} | {t.title} | due={t.due} | {t.status}")
+    if history:
+        lines.append("\n=== RECENT ACTIONS ===")
+        for h in history[-4:]:
+            lines.append(f"  {h}")
+    lines.append("\nRespond with exactly one JSON action object.")
+    return "\n".join(lines)[:6000]
 
 
-# ── Fallback actions (used when LLM is unavailable) ───────────────────────────
+# ── LLM action selection ───────────────────────────────────────────────────────
 _FALLBACK_SEQUENCE = [
     DailyPlanAction(tool="Email.list_recent", params={"time_window": "today", "filters": {"unread": True}}),
-    DailyPlanAction(tool="Tasks.list", params={"filter": "critical"}),
     DailyPlanAction(tool="Cal.list", params={"day": "today"}),
-    DailyPlanAction(tool="Email.add_label", params={"thread_id": "t000", "label": "CRITICAL"}),
-    DailyPlanAction(tool="Tasks.create", params={"title": "Handle critical items", "due": "today", "priority": "high", "origin_thread_id": None}),
-    DailyPlanAction(tool="Cal.create_event", params={"start": "10:00", "end": "11:30", "title": "Deep Work Block", "tags": ["focus"]}),
-    DailyPlanAction(tool="Bookings.search", params={"kind": "call_link", "time_window": "14:00-16:00"}),
-    DailyPlanAction(tool="Bookings.book", params={"option_id": "b001"}),
-    DailyPlanAction(tool="Tasks.update", params={"task_id": "tk000", "fields": {"status": "done"}}),
+    DailyPlanAction(tool="Tasks.list", params={"filter": "open"}),
     DailyPlanAction(tool="Env.commit_plan", params={}),
 ]
 
 
-def _get_model_action(client: Any, obs: DailyPlanObservation, step: int, task_name: str) -> DailyPlanAction:
-    """Get action from LLM. Falls back to hardcoded actions on any failure — never crashes."""
+def get_model_action(client: OpenAI, obs: DailyPlanObservation, step: int, history: List[str]) -> DailyPlanAction:
+    user_prompt = obs_to_prompt(obs, step, history)
     try:
-        prompt = _obs_to_prompt(obs, step, task_name)
-        if client is not None:
-            completion = client.chat.completions.create(
-                model=MODEL_NAME,
-                messages=[
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": prompt},
-                ],
-                temperature=TEMPERATURE,
-                max_tokens=MAX_TOKENS,
-                stream=False,
-            )
-            content = (completion.choices[0].message.content or "").strip()
-        else:
-            base = API_BASE_URL.rstrip("/")
-            url = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
-            payload = {
-                "model": MODEL_NAME,
-                "messages": [
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": prompt},
-                ],
-                "temperature": TEMPERATURE,
-                "max_tokens": MAX_TOKENS,
-                "stream": False,
-            }
-            headers = {
-                "Authorization": f"Bearer {API_KEY}",
-                "Content-Type": "application/json",
-            }
-            with httpx.Client(timeout=20.0) as http:
-                resp = http.post(url, json=payload, headers=headers)
-                resp.raise_for_status()
-                data = resp.json()
-            content = (data.get("choices", [{}])[0].get("message", {}).get("content") or "").strip()
-
+        completion = client.chat.completions.create(
+            model=MODEL_NAME,
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=TEMPERATURE,
+            max_tokens=MAX_TOKENS,
+            stream=False,
+        )
+        text = (completion.choices[0].message.content or "").strip()
         # Strip markdown fences if model wraps response
-        if content.startswith("```"):
-            lines = content.split("\n")
-            content = "\n".join(
-                line for line in lines if not line.strip().startswith("```")
-            ).strip()
-        action_data = json.loads(content)
-        return DailyPlanAction(**action_data)
-    except Exception:
-        # Silently fall back — LLM unavailable or returned invalid JSON
+        if text.startswith("```"):
+            text = text.strip("`")
+            if text.startswith("json"):
+                text = text[4:]
+        data = json.loads(text.strip())
+        return DailyPlanAction(**data)
+    except Exception as exc:
+        print(f"[DEBUG] Model parse error: {exc}", flush=True)
         return _FALLBACK_SEQUENCE[(step - 1) % len(_FALLBACK_SEQUENCE)]
 
 
-# ── Single task runner ─────────────────────────────────────────────────────────
-async def run_task(client: Any, task_name: str) -> tuple[bool, int, float, List[float]]:
-    """Run one full episode. Returns (success, steps_taken, score, per_step_rewards)."""
+# ── Entry point ────────────────────────────────────────────────────────────────
+async def main() -> None:
+    # Initialize OpenAI client pointed at the validator's LiteLLM proxy.
+    # API_BASE_URL and API_KEY come strictly from os.environ — no fallbacks.
+    client = OpenAI(base_url=API_BASE_URL, api_key=API_KEY)
+
+    if IMAGE_NAME:
+        env = await DailyPlanEnv.from_docker_image(IMAGE_NAME)
+    else:
+        env = DailyPlanEnv(base_url=ENV_SERVER_URL)
+
+    history: List[str] = []
     rewards: List[float] = []
     steps_taken = 0
     score = 0.0
     success = False
 
-    try:
-        if LOCAL_IMAGE_NAME:
-            env = await DailyPlanEnv.from_docker_image(LOCAL_IMAGE_NAME)
-        else:
-            env = DailyPlanEnv(base_url=ENV_SERVER_URL)
+    log_start(task=TASK_NAME, env=BENCHMARK, model=MODEL_NAME)
 
+    try:
         async with env:
-            obs, _ = await env.reset(task=task_name)
+            obs, info = await env.reset()
 
             for step in range(1, MAX_STEPS + 1):
-                action = _get_model_action(client, obs, step, task_name)
-                action_json = json.dumps(action.model_dump(), separators=(",", ":"))
+                if getattr(obs, "committed", False):
+                    break
 
-                error_msg: Optional[str] = None
+                action = get_model_action(client, obs, step, history)
+                action_str = json.dumps(action.model_dump(), separators=(",", ":"))
+
+                error: Optional[str] = None
+                reward = 0.0
+                done = False
+
                 try:
-                    obs, reward, done, _ = await env.step(action)
-                    if obs.last_action_result.startswith("ERROR"):
-                        error_msg = obs.last_action_result[:100]
-                except Exception as e:
-                    reward = 0.0
+                    obs, reward, done, info = await env.step(action)
+                    if hasattr(obs, "last_action_result") and obs.last_action_result.startswith("ERROR"):
+                        error = obs.last_action_result[:100]
+                except Exception as step_err:
+                    print(f"[DEBUG] Step error: {step_err}", flush=True)
                     done = False
-                    error_msg = str(e)[:100]
+                    reward = 0.0
+                    error = str(step_err)[:100]
                     obs = DailyPlanObservation(
-                        emails=[], calendar_events=[], tasks=[],
-                        booking_options=[], last_action_result=error_msg,
-                        committed=False, step=step, day_load="medium",
-                        shock_event=None, tool_catalog=[],
+                        last_action_result=str(step_err),
+                        committed=False,
+                        emails=[],
+                        calendar_events=[],
+                        tasks=[],
+                        step=step,
+                        day_load="medium",
+                        booking_options=[],
+                        tool_catalog=[],
+                        shock_event=None,
                     )
 
                 rewards.append(reward)
                 steps_taken = step
-                log_step(step=step, action_json=action_json, reward=reward, done=done, error=error_msg)
+                log_step(step=step, action=action_str, reward=reward, done=done, error=error)
+                history.append(f"Step {step}: {action.tool} -> {getattr(obs, 'last_action_result', '')[:60]}")
 
-                if done or getattr(obs, "committed", False):
+                if done:
                     break
 
-            # Get normalized task score [0.0, 1.0]
-            try:
-                score = await env.grade()
-            except Exception:
-                max_possible = 1.0 + len(rewards) * 0.2
-                score = max(0.0, min(1.0, (sum(rewards) + 1.0) / (max_possible + 1.0)))
-
+        max_possible = 1.0 + MAX_STEPS * 0.2
+        raw_score = sum(rewards)
+        score = max(0.0, min(1.0, (raw_score + 1.0) / (max_possible + 1.0)))
         success = score >= SUCCESS_SCORE_THRESHOLD
 
     except Exception as e:
-        import traceback, sys
-        print(f"[DEBUG] Task {task_name} error: {e}", flush=True)
+        print(f"[DEBUG] Episode error: {e}", flush=True)
+        import traceback
         traceback.print_exc(file=sys.stdout)
-
-    return success, steps_taken, score, rewards
-
-
-# ── Entry point ────────────────────────────────────────────────────────────────
-async def main() -> None:
-    validate_env_config()
-    client = OpenAI(base_url=API_BASE_URL, api_key=API_KEY) if OpenAI else None
-
-    for task_name in TASKS_TO_RUN:
-        log_start(task=task_name, env=ENV_NAME, model=MODEL_NAME)
-        success, steps_taken, score, rewards = await run_task(client, task_name)
+    finally:
         log_end(success=success, steps=steps_taken, score=score, rewards=rewards)
 
 
