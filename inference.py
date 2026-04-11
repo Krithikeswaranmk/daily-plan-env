@@ -3,7 +3,7 @@ inference.py — OpenEnv Hackathon Inference Script
 Daily Plan Synthesis Environment
 
 REQUIRED ENV VARS (evaluator provides these):
-  API_BASE_URL  — LLM endpoint  (default: https://router.huggingface.co/v1)
+    API_BASE_URL  — LLM endpoint  (default: http://localhost:8000/v1)
   MODEL_NAME    — Model id       (default: Qwen/Qwen2.5-72B-Instruct)
   HF_TOKEN      — HF API key     (used for LLM calls; falls back gracefully if absent)
   ENV_SERVER_URL — Server URL    (default: http://localhost:8000)
@@ -19,18 +19,18 @@ import asyncio
 import json
 import os
 import textwrap
-from typing import Any, List, Optional
+from typing import List, Optional
 
-import httpx
+from openai import OpenAI
 
 from daily_plan_env.client import DailyPlanEnv
 from daily_plan_env.models import DailyPlanAction, DailyPlanObservation
 
 # ── Configuration ──────────────────────────────────────────────────────────────
-API_BASE_URL: str = os.getenv("API_BASE_URL", "")
+API_BASE_URL: str = os.getenv("API_BASE_URL", "http://localhost:8000/v1")
 MODEL_NAME: str = os.getenv("MODEL_NAME", "Qwen/Qwen2.5-72B-Instruct")
 # Evaluator injects API_KEY for LiteLLM proxy usage.
-API_KEY: str = os.getenv("API_KEY", "")
+API_KEY: str = os.getenv("API_KEY") or os.getenv("HF_TOKEN", "dummy-key")
 ENV_SERVER_URL: str = os.getenv("ENV_SERVER_URL", "http://localhost:8000")
 LOCAL_IMAGE_NAME: Optional[str] = os.getenv("LOCAL_IMAGE_NAME") or os.getenv("IMAGE_NAME")
 
@@ -66,6 +66,27 @@ Reply ONLY with valid JSON. No explanation.
 
 
 # ── Structured logging (exact hackathon format) ────────────────────────────────
+def validate_env_config() -> None:
+    """Fail fast if the required proxy env vars are not set."""
+    missing = []
+    if not os.environ.get("API_BASE_URL"):
+        missing.append("API_BASE_URL")
+    if not os.environ.get("API_KEY"):
+        missing.append("API_KEY")
+    if missing:
+        print(
+            f"[WARN] Missing env vars: {', '.join(missing)}. "
+            f"Using fallback values. Calls may not route through the proxy.",
+            flush=True,
+        )
+    key_prefix = API_KEY[:8] if len(API_KEY) >= 8 else API_KEY
+    print(
+        f"[CONFIG] API_BASE_URL={API_BASE_URL} MODEL={MODEL_NAME} "
+        f"API_KEY_PREFIX={key_prefix}...",
+        flush=True,
+    )
+
+
 def log_start(task: str, env: str, model: str) -> None:
     print(f"[START] task={task} env={env} model={model}", flush=True)
 
@@ -131,49 +152,21 @@ _FALLBACK_SEQUENCE = [
 ]
 
 
-def _get_model_action(client: Any, obs: DailyPlanObservation, step: int, task_name: str) -> DailyPlanAction:
+def _get_model_action(client: OpenAI, obs: DailyPlanObservation, step: int, task_name: str) -> DailyPlanAction:
     """Get action from LLM. Falls back to hardcoded actions on any failure — never crashes."""
-    prompt = _obs_to_prompt(obs, step, task_name)
-    if not API_KEY or not API_BASE_URL:
-        return _FALLBACK_SEQUENCE[(step - 1) % len(_FALLBACK_SEQUENCE)]
-
     try:
-        headers = {"Authorization": f"Bearer {API_KEY}", "Content-Type": "application/json"}
-        payload = {
-            "model": MODEL_NAME,
-            "messages": [
+        prompt = _obs_to_prompt(obs, step, task_name)
+        completion = client.chat.completions.create(
+            model=MODEL_NAME,
+            messages=[
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": prompt},
             ],
-            "temperature": TEMPERATURE,
-            "max_tokens": MAX_TOKENS,
-            "stream": False,
-        }
-
-        base = API_BASE_URL.rstrip("/")
-        candidate_urls = []
-        if base.endswith("/chat/completions"):
-            candidate_urls.append(base)
-        else:
-            candidate_urls.append(f"{base}/chat/completions")
-            if not base.endswith("/v1"):
-                candidate_urls.append(f"{base}/v1/chat/completions")
-
-        data = None
-        with httpx.Client(timeout=20.0) as http:
-            last_error: Optional[Exception] = None
-            for url in candidate_urls:
-                try:
-                    resp = http.post(url, headers=headers, json=payload)
-                    resp.raise_for_status()
-                    data = resp.json()
-                    break
-                except Exception as e:
-                    last_error = e
-            if data is None and last_error:
-                raise last_error
-
-            content = (data.get("choices", [{}])[0].get("message", {}).get("content") or "").strip()
+            temperature=TEMPERATURE,
+            max_tokens=MAX_TOKENS,
+            stream=False,
+        )
+        content = (completion.choices[0].message.content or "").strip()
 
         # Strip markdown fences if model wraps response
         if content.startswith("```"):
@@ -189,7 +182,7 @@ def _get_model_action(client: Any, obs: DailyPlanObservation, step: int, task_na
 
 
 # ── Single task runner ─────────────────────────────────────────────────────────
-async def run_task(client: Any, task_name: str) -> tuple[bool, int, float, List[float]]:
+async def run_task(client: OpenAI, task_name: str) -> tuple[bool, int, float, List[float]]:
     """Run one full episode. Returns (success, steps_taken, score, per_step_rewards)."""
     rewards: List[float] = []
     steps_taken = 0
@@ -251,13 +244,8 @@ async def run_task(client: Any, task_name: str) -> tuple[bool, int, float, List[
 
 # ── Entry point ────────────────────────────────────────────────────────────────
 async def main() -> None:
-    # Strictly consume evaluator-provided proxy env vars.
-    if "API_BASE_URL" in os.environ:
-        globals()["API_BASE_URL"] = os.environ["API_BASE_URL"]
-    if "API_KEY" in os.environ:
-        globals()["API_KEY"] = os.environ["API_KEY"]
-
-    client = None
+    validate_env_config()
+    client = OpenAI(base_url=API_BASE_URL, api_key=API_KEY)
 
     for task_name in TASKS_TO_RUN:
         log_start(task=task_name, env=ENV_NAME, model=MODEL_NAME)
