@@ -56,7 +56,13 @@ def test_reset_and_grade_email_triage():
     assert g.status_code == 200
     data = g.json()
     assert data["task"] == "basic_day_planning"
-    assert 0.0 < data["score"] < 1.0
+    assert "summary" in data
+    assert "details" in data
+    assert set(data["summary"].keys()) == {"score", "pass"}
+    assert {"feasibility", "criticality", "violations", "efficiency", "terminal_reward", "cumulative_reward"}.issubset(
+        set(data["details"].keys())
+    )
+    assert 0.0 < data["summary"]["score"] < 1.0
 
 
 def test_unknown_grade_task_returns_404():
@@ -76,6 +82,20 @@ def test_grade_endpoint_works_without_active_session():
         data = r.json()
         assert data["task"] == task_name
         assert 0.0 < data["score"] < 1.0
+
+
+def test_grade_get_endpoint_works_without_active_session():
+    for task_name in [
+        "basic_day_planning",
+        "constraint_aware_planning",
+        "adaptive_replanning",
+    ]:
+        r = client.get(f"/grade/{task_name}")
+        assert r.status_code == 200
+        data = r.json()
+        assert data["task"] == task_name
+        assert "summary" in data
+        assert 0.0 < data["summary"]["score"] < 1.0
 
 
 def test_step_endpoint_contract():
