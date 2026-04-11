@@ -19,14 +19,9 @@ import asyncio
 import json
 import os
 import textwrap
-from typing import List, Optional
+from typing import Any, List, Optional
 
 import httpx
-
-try:
-    from openai import OpenAI
-except Exception:
-    OpenAI = None
 
 from daily_plan_env.client import DailyPlanEnv
 from daily_plan_env.models import DailyPlanAction, DailyPlanObservation
@@ -35,8 +30,7 @@ from daily_plan_env.models import DailyPlanAction, DailyPlanObservation
 API_BASE_URL: str = os.getenv("API_BASE_URL", "https://router.huggingface.co/v1")
 MODEL_NAME: str = os.getenv("MODEL_NAME", "Qwen/Qwen2.5-72B-Instruct")
 # Evaluator injects API_KEY for LiteLLM proxy usage.
-# Keep HF_TOKEN fallback for local compatibility.
-API_KEY: str = os.getenv("API_KEY", os.getenv("HF_TOKEN", ""))
+API_KEY: str = os.getenv("API_KEY", "")
 ENV_SERVER_URL: str = os.getenv("ENV_SERVER_URL", "http://localhost:8000")
 LOCAL_IMAGE_NAME: Optional[str] = os.getenv("LOCAL_IMAGE_NAME") or os.getenv("IMAGE_NAME")
 
@@ -137,43 +131,33 @@ _FALLBACK_SEQUENCE = [
 ]
 
 
-def _get_model_action(client: OpenAI, obs: DailyPlanObservation, step: int, task_name: str) -> DailyPlanAction:
+def _get_model_action(client: Any, obs: DailyPlanObservation, step: int, task_name: str) -> DailyPlanAction:
     """Get action from LLM. Falls back to hardcoded actions on any failure — never crashes."""
     prompt = _obs_to_prompt(obs, step, task_name)
+    if not API_KEY:
+        return _FALLBACK_SEQUENCE[(step - 1) % len(_FALLBACK_SEQUENCE)]
+
     try:
-        if client is not None:
-            completion = client.chat.completions.create(
-                model=MODEL_NAME,
-                messages=[
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": prompt},
-                ],
-                temperature=TEMPERATURE,
-                max_tokens=MAX_TOKENS,
-                stream=False,
-            )
-            content = (completion.choices[0].message.content or "").strip()
-        else:
-            base = API_BASE_URL.rstrip("/")
-            if not base.endswith("/v1"):
-                base = f"{base}/v1"
-            url = f"{base}/chat/completions"
-            headers = {"Authorization": f"Bearer {API_KEY}", "Content-Type": "application/json"}
-            payload = {
-                "model": MODEL_NAME,
-                "messages": [
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": prompt},
-                ],
-                "temperature": TEMPERATURE,
-                "max_tokens": MAX_TOKENS,
-                "stream": False,
-            }
-            with httpx.Client(timeout=20.0) as http:
-                resp = http.post(url, headers=headers, json=payload)
-                resp.raise_for_status()
-                data = resp.json()
-                content = (data.get("choices", [{}])[0].get("message", {}).get("content") or "").strip()
+        base = API_BASE_URL.rstrip("/")
+        if not base.endswith("/v1"):
+            base = f"{base}/v1"
+        url = f"{base}/chat/completions"
+        headers = {"Authorization": f"Bearer {API_KEY}", "Content-Type": "application/json"}
+        payload = {
+            "model": MODEL_NAME,
+            "messages": [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": TEMPERATURE,
+            "max_tokens": MAX_TOKENS,
+            "stream": False,
+        }
+        with httpx.Client(timeout=20.0) as http:
+            resp = http.post(url, headers=headers, json=payload)
+            resp.raise_for_status()
+            data = resp.json()
+            content = (data.get("choices", [{}])[0].get("message", {}).get("content") or "").strip()
 
         # Strip markdown fences if model wraps response
         if content.startswith("```"):
@@ -189,7 +173,7 @@ def _get_model_action(client: OpenAI, obs: DailyPlanObservation, step: int, task
 
 
 # ── Single task runner ─────────────────────────────────────────────────────────
-async def run_task(client: OpenAI, task_name: str) -> tuple[bool, int, float, List[float]]:
+async def run_task(client: Any, task_name: str) -> tuple[bool, int, float, List[float]]:
     """Run one full episode. Returns (success, steps_taken, score, per_step_rewards)."""
     rewards: List[float] = []
     steps_taken = 0
@@ -251,9 +235,7 @@ async def run_task(client: OpenAI, task_name: str) -> tuple[bool, int, float, Li
 
 # ── Entry point ────────────────────────────────────────────────────────────────
 async def main() -> None:
-    # Prefer OpenAI SDK when available; otherwise use HTTP fallback.
-    # Both paths use evaluator-injected API_BASE_URL/API_KEY.
-    client = OpenAI(base_url=API_BASE_URL, api_key=API_KEY) if (OpenAI and API_KEY) else None
+    client = None
 
     for task_name in TASKS_TO_RUN:
         log_start(task=task_name, env=ENV_NAME, model=MODEL_NAME)
