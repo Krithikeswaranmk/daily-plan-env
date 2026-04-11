@@ -8,10 +8,13 @@ def _ensure_deps() -> None:
         try:
             __import__(mod)
         except ImportError:
-            subprocess.check_call(
-                [sys.executable, "-m", "pip", "install", spec, "--quiet"],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            )
+            try:
+                subprocess.check_call(
+                    [sys.executable, "-m", "pip", "install", spec, "--quiet"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+            except Exception as dep_err:
+                print(f"[DEBUG] Dependency install failed for {spec}: {dep_err}", flush=True)
 
 _ensure_deps()
 
@@ -19,9 +22,14 @@ import asyncio
 import json
 import os
 import textwrap
-from typing import List, Optional
+from typing import Any, List, Optional
 
-from openai import OpenAI
+import httpx
+
+try:
+    from openai import OpenAI
+except Exception:
+    OpenAI = None
 from daily_plan_env.client import DailyPlanEnv
 from daily_plan_env.models import DailyPlanAction, DailyPlanObservation
 
@@ -112,19 +120,42 @@ _FALLBACKS = [
 ]
 
 
-def get_model_action(client: OpenAI, obs: DailyPlanObservation, step: int, history: List[str]) -> DailyPlanAction:
+def get_model_action(client: Any, obs: DailyPlanObservation, step: int, history: List[str]) -> DailyPlanAction:
     try:
-        completion = client.chat.completions.create(
-            model=MODEL_NAME,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": obs_to_prompt(obs, step, history)},
-            ],
-            temperature=TEMPERATURE,
-            max_tokens=MAX_TOKENS,
-            stream=False,
-        )
-        text = (completion.choices[0].message.content or "").strip()
+        if client is not None:
+            completion = client.chat.completions.create(
+                model=MODEL_NAME,
+                messages=[
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": obs_to_prompt(obs, step, history)},
+                ],
+                temperature=TEMPERATURE,
+                max_tokens=MAX_TOKENS,
+                stream=False,
+            )
+            text = (completion.choices[0].message.content or "").strip()
+        else:
+            base = API_BASE_URL.rstrip("/")
+            url = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
+            payload = {
+                "model": MODEL_NAME,
+                "messages": [
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": obs_to_prompt(obs, step, history)},
+                ],
+                "temperature": TEMPERATURE,
+                "max_tokens": MAX_TOKENS,
+                "stream": False,
+            }
+            headers = {
+                "Authorization": f"Bearer {API_KEY}",
+                "Content-Type": "application/json",
+            }
+            with httpx.Client(timeout=20.0) as http:
+                resp = http.post(url, json=payload, headers=headers)
+                resp.raise_for_status()
+                data = resp.json()
+            text = (data.get("choices", [{}])[0].get("message", {}).get("content") or "").strip()
         if text.startswith("```"):
             text = "\n".join(l for l in text.split("\n") if not l.strip().startswith("```")).strip()
         return DailyPlanAction(**json.loads(text))
@@ -145,7 +176,7 @@ async def main() -> None:
     try:
         # Initialize OpenAI client pointed at the validator's LiteLLM proxy.
         # API_BASE_URL and API_KEY come strictly from os.environ — no fallbacks.
-        client = OpenAI(base_url=API_BASE_URL, api_key=API_KEY)
+        client = OpenAI(base_url=API_BASE_URL, api_key=API_KEY) if OpenAI else None
 
         if IMAGE_NAME:
             try:
@@ -205,4 +236,8 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except Exception as fatal_err:
+        print(f"[DEBUG] Fatal runner error: {fatal_err}", flush=True)
+        log_end(success=False, steps=0, score=0.0, rewards=[])
