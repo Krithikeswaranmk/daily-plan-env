@@ -56,7 +56,7 @@ def test_reset_and_grade_email_triage():
     assert g.status_code == 200
     data = g.json()
     assert data["task"] == "basic_day_planning"
-    assert 0.0 <= data["score"] <= 1.0
+    assert 0.0 < data["score"] < 1.0
 
 
 def test_unknown_grade_task_returns_404():
