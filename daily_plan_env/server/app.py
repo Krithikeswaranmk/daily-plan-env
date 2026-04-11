@@ -105,36 +105,16 @@ async def http_state(session_id: str | None = None):
 
 @app.get("/tasks")
 async def list_tasks():
-    grader_tasks = [
+    tasks = [
         {
             "task_id": task.name,
             "name": task.name,
             "difficulty": task.difficulty,
             "description": task.description,
-            "has_grader": True,
-            "grade_endpoint": f"/grade/{task.name}",
-            "score_range": [0.0, 1.0],
         }
         for task in TASKS
     ]
-
-    scenarios = [
-        {
-            "task_id": task_id,
-            "name": task_meta["name"],
-            "difficulty": task_meta["difficulty"],
-            "description": task_meta["description"],
-            "max_steps": task_meta["max_steps"],
-        }
-        for task_id, task_meta in DailyPlanEnvironment.TASKS.items()
-    ]
-
-    return {
-        "tasks": grader_tasks,
-        "total": len(grader_tasks),
-        "scenarios": scenarios,
-        "scenario_total": len(scenarios),
-    }
+    return {"tasks": tasks, "total": len(tasks)}
 
 
 @app.get("/graders")
@@ -145,8 +125,6 @@ async def list_graders():
             "name": task.name,
             "difficulty": task.difficulty,
             "description": task.description,
-            "has_grader": True,
-            "grade_endpoint": f"/grade/{task.name}",
         }
         for task in TASKS
     ]
