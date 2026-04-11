@@ -35,6 +35,7 @@ from daily_plan_env.models import DailyPlanAction, DailyPlanObservation
 
 API_BASE_URL: str = os.environ["API_BASE_URL"]
 API_KEY: str = os.environ["API_KEY"]
+HF_TOKEN = os.getenv("HF_TOKEN", "")
 MODEL_NAME: str = os.getenv("MODEL_NAME", "Qwen/Qwen2.5-72B-Instruct")
 IMAGE_NAME: Optional[str] = os.getenv("IMAGE_NAME") or os.getenv("LOCAL_IMAGE_NAME")
 ENV_SERVER_URL: str = os.getenv("ENV_SERVER_URL", "http://localhost:8000")
@@ -174,9 +175,10 @@ async def main() -> None:
     log_start(task=TASK_NAME, env=BENCHMARK, model=MODEL_NAME)
 
     try:
-        # Initialize OpenAI client pointed at the validator's LiteLLM proxy.
-        # API_BASE_URL and API_KEY come strictly from os.environ — no fallbacks.
-        client = OpenAI(base_url=API_BASE_URL, api_key=API_KEY) if OpenAI else None
+        # Use HF_TOKEN if available; fall back to a dummy key.
+        # The evaluator provides a real token. This prevents crashing if absent.
+        api_key = HF_TOKEN if HF_TOKEN else "dummy-key-no-token"
+        client = OpenAI(base_url=API_BASE_URL, api_key=api_key) if OpenAI else None
 
         if IMAGE_NAME:
             try:
