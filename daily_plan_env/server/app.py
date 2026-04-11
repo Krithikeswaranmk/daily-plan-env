@@ -16,6 +16,32 @@ from daily_plan_env.tasks import TASKS
 def _strict_score(raw: float) -> float:
     return max(0.05, min(0.95, raw))
 
+
+def _build_grade_details(env: DailyPlanEnvironment) -> dict[str, float]:
+    violation_count = 0
+    for ev in env._calendar:
+        if env._window_overlap(ev.start, ev.end):
+            violation_count += 1
+
+    handled_critical = 0
+    for tid in env._critical_email_ids:
+        if tid in env._labeled_threads or tid in env._replied_threads:
+            handled_critical += 1
+
+    feasibility = 1.0 if not env._has_calendar_conflicts() else 0.5
+    criticality = handled_critical / max(1, len(env._critical_email_ids))
+    violations = max(0.0, 1.0 - 0.35 * violation_count)
+    efficiency = max(0.0, min(1.0, 1.0 - ((env._state.step_count if env._state else 0) / 20.0)))
+
+    return {
+        "feasibility": round(feasibility, 4),
+        "criticality": round(criticality, 4),
+        "violations": round(violations, 4),
+        "efficiency": round(efficiency, 4),
+        "terminal_reward": round(getattr(env, "_last_grade", 0.0), 4),
+        "cumulative_reward": round(getattr(env, "_accumulated_reward", 0.0), 4),
+    }
+
 app = FastAPI(title="Daily Plan Synthesis Environment", version="1.0.0")
 ENABLE_WEB_INTERFACE = os.getenv("ENABLE_WEB_INTERFACE", "true").lower() in {"1", "true", "yes"}
 
@@ -149,15 +175,24 @@ async def grade_session(session_id: str):
             content={"error": "Plan not committed yet. Call Env.commit_plan first."},
         )
 
+    score = _strict_score(env._last_grade)
+    details = _build_grade_details(env)
+
     return {
         "session_id": session_id,
         "task": env._task_name,
-        "score": env._last_grade,
+        "score": score,
         "committed": env._committed,
         "steps_taken": env._state.step_count if env._state else 0,
+        "summary": {
+            "score": score,
+            "pass": score >= 0.5,
+        },
+        "details": details,
     }
 
 
+@app.get("/grade/{task_name}")
 @app.post("/grade/{task_name}")
 async def grade_task(task_name: str):
     # Backwards-compatible endpoint used by existing tests.
@@ -175,7 +210,15 @@ async def grade_task(task_name: str):
 
     state = await env.state()
     score = _strict_score(task.grader(state))
-    return {"task": task_name, "score": score, "difficulty": task.difficulty}
+    return {
+        "task": task_name,
+        "difficulty": task.difficulty,
+        "score": score,
+        "summary": {
+            "score": score,
+            "pass": score >= 0.5,
+        },
+    }
 
 
 @app.post("/close")
