@@ -11,6 +11,15 @@ from typing import Callable
 from daily_plan_env.models import DailyPlanState
 
 
+STRICT_MIN_SCORE = 0.05
+STRICT_MAX_SCORE = 0.95
+
+
+def _strict_score(raw: float) -> float:
+    """Clamp grader score to strict validator-safe bounds: 0 < score < 1."""
+    return max(STRICT_MIN_SCORE, min(STRICT_MAX_SCORE, raw))
+
+
 @dataclass
 class Task:
     name: str
@@ -26,10 +35,13 @@ def grade_email_triage(state: DailyPlanState) -> float:
     """
     triaged = getattr(state, "emails_triaged", 0)
     if triaged >= 2:
-        return 1.0
+        raw = 1.0
+        return _strict_score(raw)
     if triaged == 1:
-        return 0.5
-    return 0.0
+        raw = 0.5
+        return _strict_score(raw)
+    raw = 0.0
+    return _strict_score(raw)
 
 
 def grade_task_completion(state: DailyPlanState) -> float:
@@ -42,7 +54,8 @@ def grade_task_completion(state: DailyPlanState) -> float:
         score += 0.6
     if getattr(state, "emails_triaged", 0) >= 2:
         score += 0.4
-    return min(1.0, score)
+    raw = min(1.0, score)
+    return _strict_score(raw)
 
 
 def grade_full_plan(state: DailyPlanState) -> float:
@@ -60,7 +73,8 @@ def grade_full_plan(state: DailyPlanState) -> float:
         score += 0.2
     if getattr(state, "plan_committed", False) and getattr(state, "step_count", 18) <= 15:
         score += 0.1
-    return min(1.0, score)
+    raw = min(1.0, score)
+    return _strict_score(raw)
 
 
 TASKS = [
