@@ -13,11 +13,13 @@ def test_tasks_endpoint_returns_three_tasks():
     assert r.status_code == 200
     payload = r.json()
     assert isinstance(payload, dict)
+    assert set(payload.keys()) == {"tasks", "total"}
     assert payload["total"] == 3
     tasks = payload["tasks"]
     names = {t["task_id"] for t in tasks}
     assert {"email_triage", "task_and_triage", "full_daily_plan"} == names
-    assert all(t.get("has_grader") is True for t in tasks)
+    for task in tasks:
+        assert set(task.keys()) == {"task_id", "name", "difficulty", "description"}
 
 
 def test_graders_endpoint_matches_tasks():
