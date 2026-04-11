@@ -111,6 +111,7 @@ async def list_tasks():
             "name": task.name,
             "difficulty": task.difficulty,
             "description": task.description,
+            "has_grader": True,
         }
         for task in TASKS
     ]
@@ -125,6 +126,7 @@ async def list_graders():
             "name": task.name,
             "difficulty": task.difficulty,
             "description": task.description,
+            "has_grader": True,
         }
         for task in TASKS
     ]

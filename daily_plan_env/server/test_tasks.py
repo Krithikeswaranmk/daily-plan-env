@@ -17,9 +17,10 @@ def test_tasks_endpoint_returns_three_tasks():
     assert payload["total"] == 3
     tasks = payload["tasks"]
     names = {t["task_id"] for t in tasks}
-    assert {"email_triage", "task_and_triage", "full_daily_plan"} == names
+    assert {"basic_day_planning", "constraint_aware_planning", "adaptive_replanning"} == names
     for task in tasks:
-        assert set(task.keys()) == {"task_id", "name", "difficulty", "description"}
+        assert set(task.keys()) == {"task_id", "name", "difficulty", "description", "has_grader"}
+        assert task["has_grader"] is True
 
 
 def test_graders_endpoint_matches_tasks():

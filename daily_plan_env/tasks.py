@@ -65,20 +65,20 @@ def grade_full_plan(state: DailyPlanState) -> float:
 
 TASKS = [
     Task(
-        name="email_triage",
-        description="Triage at least 2 emails by labeling them appropriately (CRITICAL, WORK, SOCIAL, FYI, or LATER).",
+        name="basic_day_planning",
+        description="Build a feasible plan from emails and tasks. No shock event.",
         difficulty="easy",
         grader=grade_email_triage,
     ),
     Task(
-        name="task_and_triage",
-        description="Complete at least 1 critical task AND triage at least 2 emails within the episode.",
+        name="constraint_aware_planning",
+        description="Avoid hidden constraint windows and handle 2 critical emails.",
         difficulty="medium",
         grader=grade_task_completion,
     ),
     Task(
-        name="full_daily_plan",
-        description="Complete a critical task, triage 3 emails, make a booking, and commit the plan within 15 steps.",
+        name="adaptive_replanning",
+        description="Handle a guaranteed mid-episode shock event under hidden constraints.",
         difficulty="hard",
         grader=grade_full_plan,
     ),
