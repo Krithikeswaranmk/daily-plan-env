@@ -1,17 +1,15 @@
 """
-inference.py - OpenEnv Hackathon Inference Script
+inference.py — OpenEnv Hackathon Inference Script
 Daily Plan Synthesis Environment
 
-Runs all 3 tasks (easy -> medium -> hard) and emits structured stdout logs.
+REQUIRED ENV VARS (evaluator provides these):
+  API_BASE_URL  — LLM endpoint  (default: https://router.huggingface.co/v1)
+  MODEL_NAME    — Model id       (default: Qwen/Qwen2.5-72B-Instruct)
+  HF_TOKEN      — HF API key     (used for LLM calls; falls back gracefully if absent)
+  ENV_SERVER_URL — Server URL    (default: http://localhost:8000)
 
-REQUIRED ENV VARS:
-  API_BASE_URL  - LLM endpoint  (default: https://router.huggingface.co/v1)
-  MODEL_NAME    - Model id       (default: Qwen/Qwen2.5-72B-Instruct)
-  HF_TOKEN      - API key        (optional; falls back to hardcoded actions)
-  ENV_SERVER_URL - Environment server (default: http://localhost:8000)
-
-STDOUT FORMAT (strictly followed):
-  [START] task=<name> env=<benchmark> model=<model>
+STDOUT FORMAT (strictly followed — do not change):
+  [START] task=<n> env=<benchmark> model=<model>
   [STEP]  step=<n> action=<json> reward=<0.00> done=<true|false> error=<msg|null>
   [END]   success=<true|false> steps=<n> score=<0.000> rewards=<r1,r2,...>
 """
@@ -28,12 +26,12 @@ from openai import OpenAI
 from daily_plan_env.client import DailyPlanEnv
 from daily_plan_env.models import DailyPlanAction, DailyPlanObservation
 
-# -- Configuration --------------------------------------------------------------
+# ── Configuration ──────────────────────────────────────────────────────────────
 API_BASE_URL: str = os.getenv("API_BASE_URL", "https://router.huggingface.co/v1")
 MODEL_NAME: str = os.getenv("MODEL_NAME", "Qwen/Qwen2.5-72B-Instruct")
-# HF_TOKEN is optional - if absent, the LLM call will fail and we use fallback actions.
-# The script NEVER crashes due to a missing token.
-HF_TOKEN: str = os.getenv("HF_TOKEN", "dummy-key-fallback")
+# HF_TOKEN: evaluator sets this. If absent, LLM calls fail silently and
+# fallback actions are used. Script NEVER raises before printing [START].
+HF_TOKEN: str = os.getenv("HF_TOKEN", "dummy-key-no-token")
 ENV_SERVER_URL: str = os.getenv("ENV_SERVER_URL", "http://localhost:8000")
 LOCAL_IMAGE_NAME: Optional[str] = os.getenv("LOCAL_IMAGE_NAME") or os.getenv("IMAGE_NAME")
 
@@ -44,11 +42,10 @@ MAX_TOKENS = 400
 SUCCESS_SCORE_THRESHOLD = 0.4
 TASKS_TO_RUN = ["basic_day_planning", "constraint_aware_planning", "adaptive_replanning"]
 
-SYSTEM_PROMPT = textwrap.dedent(
-    """
-You are an expert daily plan synthesis agent. Your job is to build a feasible daily plan.
+SYSTEM_PROMPT = textwrap.dedent("""
+You are an expert daily plan synthesis agent. Build a feasible daily plan.
 
-Available tools (return exactly one JSON action per turn):
+Tools available (return exactly one JSON action per turn):
 {"tool": "Email.list_recent", "params": {"time_window": "today", "filters": {"unread": true}}}
 {"tool": "Email.get", "params": {"thread_id": "<id>"}}
 {"tool": "Email.add_label", "params": {"thread_id": "<id>", "label": "CRITICAL"}}
@@ -57,20 +54,19 @@ Available tools (return exactly one JSON action per turn):
 {"tool": "Cal.create_event", "params": {"start": "HH:MM", "end": "HH:MM", "title": "<title>", "tags": ["work"]}}
 {"tool": "Cal.move_event", "params": {"event_id": "<id>", "new_start": "HH:MM", "new_end": "HH:MM"}}
 {"tool": "Tasks.list", "params": {"filter": "all"}}
-{"tool": "Tasks.create", "params": {"title": "<title>", "due": "today", "priority": "high", "origin_thread_id": null}}
+{"tool": "Tasks.create", "params": {"title": "<t>", "due": "today", "priority": "high", "origin_thread_id": null}}
 {"tool": "Tasks.update", "params": {"task_id": "<id>", "fields": {"status": "done"}}}
 {"tool": "Bookings.search", "params": {"kind": "room", "time_window": "10:00-12:00"}}
 {"tool": "Bookings.book", "params": {"option_id": "<id>"}}
 {"tool": "Env.get_tool_catalog", "params": {}}
 {"tool": "Env.commit_plan", "params": {}}
 
-Strategy: Read emails -> label critical ones -> create tasks -> schedule events -> commit.
+Strategy: list emails → label critical → create tasks → schedule events → commit.
 Reply ONLY with valid JSON. No explanation.
-"""
-).strip()
+""").strip()
 
 
-# -- Structured logging ---------------------------------------------------------
+# ── Structured logging (exact hackathon format) ────────────────────────────────
 def log_start(task: str, env: str, model: str) -> None:
     print(f"[START] task={task} env={env} model={model}", flush=True)
 
@@ -93,18 +89,18 @@ def log_end(success: bool, steps: int, score: float, rewards: List[float]) -> No
     )
 
 
-# -- Observation -> LLM prompt -------------------------------------------------
+# ── Observation → prompt ───────────────────────────────────────────────────────
 def _obs_to_prompt(obs: DailyPlanObservation, step: int, task_name: str) -> str:
     lines = [f"Step {step}/{MAX_STEPS} | Task: {task_name} | Day load: {obs.day_load}"]
     if obs.shock_event:
-        lines.append(f"Shock event (handle immediately): {obs.shock_event}")
+        lines.append(f"SHOCK EVENT (handle now): {obs.shock_event}")
     if obs.last_action_result:
         lines.append(f"Last result: {obs.last_action_result[:200]}")
     if obs.emails:
         lines.append("Emails:")
         for e in obs.emails[:5]:
             labels = ",".join(e.labels) if e.labels else "none"
-            lines.append(f"  [{e.thread_id}] {e.sender_role} | {e.subject} | labels={labels} | unread={e.unread}")
+            lines.append(f"  [{e.thread_id}] {e.sender_role} | {e.subject} | labels={labels}")
     if obs.tasks:
         lines.append("Tasks:")
         for t in obs.tasks[:6]:
@@ -121,7 +117,7 @@ def _obs_to_prompt(obs: DailyPlanObservation, step: int, task_name: str) -> str:
     return "\n".join(lines)[:4000]
 
 
-# -- Fallback actions when LLM unavailable -------------------------------------
+# ── Fallback actions (used when LLM is unavailable) ───────────────────────────
 _FALLBACK_SEQUENCE = [
     DailyPlanAction(tool="Email.list_recent", params={"time_window": "today", "filters": {"unread": True}}),
     DailyPlanAction(tool="Tasks.list", params={"filter": "critical"}),
@@ -137,7 +133,7 @@ _FALLBACK_SEQUENCE = [
 
 
 def _get_model_action(client: OpenAI, obs: DailyPlanObservation, step: int, task_name: str) -> DailyPlanAction:
-    """Call LLM for an action. Falls back silently to hardcoded actions on any error."""
+    """Get action from LLM. Falls back to hardcoded actions on any failure — never crashes."""
     try:
         prompt = _obs_to_prompt(obs, step, task_name)
         completion = client.chat.completions.create(
@@ -151,6 +147,7 @@ def _get_model_action(client: OpenAI, obs: DailyPlanObservation, step: int, task
             stream=False,
         )
         content = (completion.choices[0].message.content or "").strip()
+        # Strip markdown fences if model wraps response
         if content.startswith("```"):
             lines = content.split("\n")
             content = "\n".join(
@@ -159,12 +156,13 @@ def _get_model_action(client: OpenAI, obs: DailyPlanObservation, step: int, task
         action_data = json.loads(content)
         return DailyPlanAction(**action_data)
     except Exception:
+        # Silently fall back — LLM unavailable or returned invalid JSON
         return _FALLBACK_SEQUENCE[(step - 1) % len(_FALLBACK_SEQUENCE)]
 
 
-# -- Single-task runner ---------------------------------------------------------
+# ── Single task runner ─────────────────────────────────────────────────────────
 async def run_task(client: OpenAI, task_name: str) -> tuple[bool, int, float, List[float]]:
-    """Run one complete episode for task_name. Returns (success, steps, score, rewards)."""
+    """Run one full episode. Returns (success, steps_taken, score, per_step_rewards)."""
     rewards: List[float] = []
     steps_taken = 0
     score = 0.0
@@ -193,16 +191,10 @@ async def run_task(client: OpenAI, task_name: str) -> tuple[bool, int, float, Li
                     done = False
                     error_msg = str(e)[:100]
                     obs = DailyPlanObservation(
-                        emails=[],
-                        calendar_events=[],
-                        tasks=[],
-                        booking_options=[],
-                        last_action_result=error_msg,
-                        committed=False,
-                        step=step,
-                        day_load="medium",
-                        shock_event=None,
-                        tool_catalog=[],
+                        emails=[], calendar_events=[], tasks=[],
+                        booking_options=[], last_action_result=error_msg,
+                        committed=False, step=step, day_load="medium",
+                        shock_event=None, tool_catalog=[],
                     )
 
                 rewards.append(reward)
@@ -212,6 +204,7 @@ async def run_task(client: OpenAI, task_name: str) -> tuple[bool, int, float, Li
                 if done or getattr(obs, "committed", False):
                     break
 
+            # Get normalized task score [0.0, 1.0]
             try:
                 score = await env.grade()
             except Exception:
@@ -221,17 +214,18 @@ async def run_task(client: OpenAI, task_name: str) -> tuple[bool, int, float, Li
         success = score >= SUCCESS_SCORE_THRESHOLD
 
     except Exception as e:
-        import traceback
-        import sys
-
-        print(f"[DEBUG] Task {task_name} episode error: {e}", flush=True)
+        import traceback, sys
+        print(f"[DEBUG] Task {task_name} error: {e}", flush=True)
         traceback.print_exc(file=sys.stdout)
 
     return success, steps_taken, score, rewards
 
 
-# -- Entry point ----------------------------------------------------------------
+# ── Entry point ────────────────────────────────────────────────────────────────
 async def main() -> None:
+    # Build client — works even if HF_TOKEN is a dummy string.
+    # Actual LLM calls will fail and trigger fallback actions.
+    # The evaluator will provide a real token; this is just defensive coding.
     client = OpenAI(base_url=API_BASE_URL, api_key=HF_TOKEN)
 
     for task_name in TASKS_TO_RUN:
