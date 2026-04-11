@@ -38,15 +38,15 @@ observation_space:
     Contains emails, calendar_events, tasks, booking_options,
     last_action_result, committed, step, day_load, shock_event
 tasks:
-  - name: email_triage
+  - name: basic_day_planning
     difficulty: easy
-    description: Triage at least 2 emails by applying labels
-  - name: task_and_triage
+    description: Build a feasible plan from emails and tasks. No shock event.
+  - name: constraint_aware_planning
     difficulty: medium
-    description: Complete 1 critical task AND triage 2 emails
-  - name: full_daily_plan
+    description: Avoid hidden constraint windows and handle 2 critical emails.
+  - name: adaptive_replanning
     difficulty: hard
-    description: Full plan - critical task + 3 emails + booking + commit within 15 steps
+    description: Handle a guaranteed mid-episode shock event under hidden constraints.
 reward:
   type: float
   range: [-2.0, 5.0]
