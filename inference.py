@@ -16,27 +16,22 @@ STDOUT FORMAT (strictly followed — do not change):
 """
 from __future__ import annotations
 
-# ── Self-healing dependency bootstrap ─────────────────────────────────────────
-# The validator may not pre-install packages. This block ensures openai is
-# available before anything else is imported. Runs in under 5 seconds if
-# already installed (pip skips it). Safe to run in any environment.
+# ── Dependency bootstrap (runs before any import that might be missing) ────────
 import subprocess
 import sys
 
 
 def _ensure_deps() -> None:
-    required = [
-        "openai>=1.0.0",
-        "httpx>=0.24.0",
-        "openenv-core>=0.2.0",
-    ]
-    for pkg in required:
+    pkgs = {
+        "openai": "openai>=1.0.0",
+        "httpx": "httpx>=0.24.0",
+    }
+    for mod, pip_spec in pkgs.items():
         try:
-            pkg_name = pkg.split(">=")[0].replace("-", "_")
-            __import__(pkg_name)
+            __import__(mod)
         except ImportError:
             subprocess.check_call(
-                [sys.executable, "-m", "pip", "install", pkg, "--quiet"],
+                [sys.executable, "-m", "pip", "install", pip_spec, "--quiet"],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
