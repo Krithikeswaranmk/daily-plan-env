@@ -12,6 +12,10 @@ from daily_plan_env.models import DailyPlanAction
 from daily_plan_env.server.daily_plan_environment import DailyPlanEnvironment
 from daily_plan_env.tasks import TASKS
 
+
+def _strict_score(raw: float) -> float:
+    return max(0.05, min(0.95, raw))
+
 app = FastAPI(title="Daily Plan Synthesis Environment", version="1.0.0")
 ENABLE_WEB_INTERFACE = os.getenv("ENABLE_WEB_INTERFACE", "true").lower() in {"1", "true", "yes"}
 
@@ -166,7 +170,7 @@ async def grade_task(task_name: str):
 
     _, env = next(reversed(_sessions.items()))
     state = await env.state()
-    score = task.grader(state)
+    score = _strict_score(task.grader(state))
     return {"task": task_name, "score": score, "difficulty": task.difficulty}
 
 
