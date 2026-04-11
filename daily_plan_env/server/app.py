@@ -245,6 +245,11 @@ WEB_UI_HTML = """
         textarea { width: 100%; height: 120px; background: #0d1117; color: #c9d1d9; border: 1px solid #30363d; border-radius: 4px; font-family: monospace; padding: 8px; }
         pre { background: #0d1117; padding: 10px; border-radius: 4px; overflow-x: auto; white-space: pre-wrap; max-height: 400px; overflow-y: auto; }
         label { color: #8b949e; font-size: 12px; }
+        #phase-chip { display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 12px; background: #1f6feb; color: #fff; font-size: 12px; }
+        #shock-alert { display: none; margin: 8px 0; padding: 8px; border-radius: 6px; background: #da3633; color: #fff; font-weight: 700; }
+        #score-modal { display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.7); align-items: center; justify-content: center; }
+        #score-card { width: min(640px, 92vw); background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 16px; }
+        .score-row { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed #30363d; }
     </style>
 </head>
 <body>
@@ -255,10 +260,11 @@ WEB_UI_HTML = """
             <h3>Agent Controls</h3>
             <label>Task:</label>
             <select id="task">
-                <option value="basic_day_planning">easy - basic_day_planning</option>
-                <option value="constraint_aware_planning">medium - constraint_aware_planning</option>
-                <option value="adaptive_replanning" selected>hard - adaptive_replanning</option>
+                <option value="basic_day_planning">Easy - Basic Day Planning</option>
+                <option value="constraint_aware_planning">Medium - Constraint-Aware Planning</option>
+                <option value="adaptive_replanning" selected>Hard - Adaptive Replanning</option>
             </select>
+            <span id="phase-chip">Phase: - | HARD</span>
             <button onclick="doReset()">Reset Episode</button>
             <button onclick="doState()">Get State</button>
             <br><br>
@@ -270,12 +276,22 @@ WEB_UI_HTML = """
         </div>
         <div class="right">
             <h3>Observation / State</h3>
+            <div id="shock-alert">⚡ SHOCK EVENT: review and replan immediately</div>
             <pre id="output">Click "Reset Episode" to start a new episode...</pre>
         </div>
     </div>
     <br>
     <h3>Action Log</h3>
     <pre id="log" style="max-height:300px; overflow-y:auto;"></pre>
+
+    <div id="score-modal">
+        <div id="score-card">
+            <h3>Episode Score Summary</h3>
+            <div id="score-breakdown"></div>
+            <button onclick="document.getElementById('score-modal').style.display='none'">Close</button>
+        </div>
+    </div>
+
     <script>
         const base = window.location.origin;
         let stepCount = 0;
@@ -293,12 +309,30 @@ WEB_UI_HTML = """
         }
         async function doReset() {
             stepCount = 0;
+            document.getElementById('shock-alert').style.display = 'none';
             const task = document.getElementById('task').value;
             const r = await fetch(base + '/reset', {method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({task})});
             const data = await r.json();
             sessionId = data.session_id;
             document.getElementById('output').textContent = JSON.stringify(data, null, 2);
+            if (data.info && data.info.task_difficulty) {
+                document.getElementById('phase-chip').textContent = 'Phase: ' + (data.info.phase || '-') + ' | ' + String(data.info.task_difficulty).toUpperCase();
+            }
             log('[RESET] New episode started: ' + task);
+        }
+        async function showScoreModal(lastResult, total) {
+            let score = '-';
+            try {
+                const g = await fetch(base + '/grade?session_id=' + encodeURIComponent(sessionId));
+                const gd = await g.json();
+                if (typeof gd.score === 'number') { score = gd.score.toFixed(4); }
+            } catch (e) {}
+            document.getElementById('score-breakdown').innerHTML = `
+                <div class='score-row'><span>Terminal Summary</span><span>${lastResult || '-'}</span></div>
+                <div class='score-row'><span>🎯 Task Score [0-1]</span><span>${score}</span></div>
+                <div class='score-row'><span>Cumulative Reward</span><span>${(total || 0).toFixed(3)}</span></div>
+            `;
+            document.getElementById('score-modal').style.display = 'flex';
         }
         async function doStep() {
             try {
@@ -312,7 +346,15 @@ WEB_UI_HTML = """
                 });
                 const data = await r.json();
                 document.getElementById('output').textContent = JSON.stringify(data, null, 2);
+                if (data.observation && data.observation.shock_event) {
+                    document.getElementById('shock-alert').style.display = 'block';
+                    document.getElementById('shock-alert').textContent = '⚡ SHOCK EVENT: ' + data.observation.shock_event;
+                }
                 log('[STEP ' + stepCount + '] ' + action.tool + ' -> reward=' + (data.reward || 0).toFixed(3) + ' done=' + data.done);
+                if (data.done) {
+                    const total = data.info && typeof data.info.accumulated_reward === 'number' ? data.info.accumulated_reward : 0;
+                    await showScoreModal((data.observation || {}).last_action_result || '', total);
+                }
             } catch(e) {
                 log('[ERROR] ' + e.message);
             }
