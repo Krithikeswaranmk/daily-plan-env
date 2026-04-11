@@ -21,7 +21,10 @@ import os
 import textwrap
 from typing import List, Optional
 
-from openai import OpenAI
+try:
+    from openai import OpenAI
+except Exception:
+    OpenAI = None
 
 from daily_plan_env.client import DailyPlanEnv
 from daily_plan_env.models import DailyPlanAction, DailyPlanObservation
@@ -134,6 +137,9 @@ _FALLBACK_SEQUENCE = [
 
 def _get_model_action(client: OpenAI, obs: DailyPlanObservation, step: int, task_name: str) -> DailyPlanAction:
     """Get action from LLM. Falls back to hardcoded actions on any failure — never crashes."""
+    if client is None:
+        return _FALLBACK_SEQUENCE[(step - 1) % len(_FALLBACK_SEQUENCE)]
+
     try:
         prompt = _obs_to_prompt(obs, step, task_name)
         completion = client.chat.completions.create(
@@ -226,7 +232,7 @@ async def main() -> None:
     # Build client — works even if HF_TOKEN is a dummy string.
     # Actual LLM calls will fail and trigger fallback actions.
     # The evaluator will provide a real token; this is just defensive coding.
-    client = OpenAI(base_url=API_BASE_URL, api_key=HF_TOKEN)
+    client = OpenAI(base_url=API_BASE_URL, api_key=HF_TOKEN) if OpenAI else None
 
     for task_name in TASKS_TO_RUN:
         log_start(task=task_name, env=ENV_NAME, model=MODEL_NAME)
