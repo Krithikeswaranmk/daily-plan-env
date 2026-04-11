@@ -1,0 +1,55 @@
+name: daily-plan-env
+version: "1.0.0"
+description: >
+  A POMDP-based RL environment where an AI agent learns to synthesize
+  feasible, constraint-aware daily plans under partial observability,
+  irreversible actions, and non-stationary user preferences.
+  The agent uses multi-tool workflows (Email, Calendar, Tasks, Bookings)
+  to triage inbox, schedule focus blocks, complete critical tasks,
+  and commit a valid daily plan within 18 steps.
+author: Krithikeswaranmk
+license: MIT
+category: productivity
+tags:
+  - daily-planning
+  - multi-tool
+  - POMDP
+  - agentic
+  - real-world
+entry_point: daily_plan_env.server.app:app
+docker:
+  dockerfile: Dockerfile
+  port: 8000
+endpoints:
+  reset: POST /reset
+  step: POST /step
+  state: GET /state
+  health: GET /health
+  tasks: GET /tasks
+  web: GET /web
+action_space:
+  type: object
+  description: JSON object with 'tool' (string) and 'params' (object)
+observation_space:
+  type: object
+  description: >
+    Contains emails, calendar_events, tasks, booking_options,
+    last_action_result, committed, step, day_load, shock_event
+tasks:
+  - name: basic_day_planning
+    difficulty: easy
+    description: Build a feasible plan from emails and tasks. No shock event.
+  - name: constraint_aware_planning
+    difficulty: medium
+    description: Avoid hidden constraint windows and handle 2 critical emails.
+  - name: adaptive_replanning
+    difficulty: hard
+    description: Handle a guaranteed mid-episode shock event under hidden constraints.
+reward:
+  type: float
+  range: [-2.0, 2.0]
+  description: >
+    Per-step rewards for useful tool calls. Terminal reward at commit
+    computed as weighted sum of feasibility, criticality, violations,
+    and shock handling. Normalized task score returned via GET /grade.
+max_steps: 20
