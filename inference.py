@@ -27,7 +27,7 @@ from daily_plan_env.client import DailyPlanEnv
 from daily_plan_env.models import DailyPlanAction, DailyPlanObservation
 
 # ── Configuration ──────────────────────────────────────────────────────────────
-API_BASE_URL: str = os.getenv("API_BASE_URL", "https://router.huggingface.co/v1")
+API_BASE_URL: str = os.getenv("API_BASE_URL", "")
 MODEL_NAME: str = os.getenv("MODEL_NAME", "Qwen/Qwen2.5-72B-Instruct")
 # Evaluator injects API_KEY for LiteLLM proxy usage.
 API_KEY: str = os.getenv("API_KEY", "")
@@ -134,14 +134,10 @@ _FALLBACK_SEQUENCE = [
 def _get_model_action(client: Any, obs: DailyPlanObservation, step: int, task_name: str) -> DailyPlanAction:
     """Get action from LLM. Falls back to hardcoded actions on any failure — never crashes."""
     prompt = _obs_to_prompt(obs, step, task_name)
-    if not API_KEY:
+    if not API_KEY or not API_BASE_URL:
         return _FALLBACK_SEQUENCE[(step - 1) % len(_FALLBACK_SEQUENCE)]
 
     try:
-        base = API_BASE_URL.rstrip("/")
-        if not base.endswith("/v1"):
-            base = f"{base}/v1"
-        url = f"{base}/chat/completions"
         headers = {"Authorization": f"Bearer {API_KEY}", "Content-Type": "application/json"}
         payload = {
             "model": MODEL_NAME,
@@ -153,10 +149,30 @@ def _get_model_action(client: Any, obs: DailyPlanObservation, step: int, task_na
             "max_tokens": MAX_TOKENS,
             "stream": False,
         }
+
+        base = API_BASE_URL.rstrip("/")
+        candidate_urls = []
+        if base.endswith("/chat/completions"):
+            candidate_urls.append(base)
+        else:
+            candidate_urls.append(f"{base}/chat/completions")
+            if not base.endswith("/v1"):
+                candidate_urls.append(f"{base}/v1/chat/completions")
+
+        data = None
         with httpx.Client(timeout=20.0) as http:
-            resp = http.post(url, headers=headers, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
+            last_error: Optional[Exception] = None
+            for url in candidate_urls:
+                try:
+                    resp = http.post(url, headers=headers, json=payload)
+                    resp.raise_for_status()
+                    data = resp.json()
+                    break
+                except Exception as e:
+                    last_error = e
+            if data is None and last_error:
+                raise last_error
+
             content = (data.get("choices", [{}])[0].get("message", {}).get("content") or "").strip()
 
         # Strip markdown fences if model wraps response
@@ -235,6 +251,12 @@ async def run_task(client: Any, task_name: str) -> tuple[bool, int, float, List[
 
 # ── Entry point ────────────────────────────────────────────────────────────────
 async def main() -> None:
+    # Strictly consume evaluator-provided proxy env vars.
+    if "API_BASE_URL" in os.environ:
+        globals()["API_BASE_URL"] = os.environ["API_BASE_URL"]
+    if "API_KEY" in os.environ:
+        globals()["API_KEY"] = os.environ["API_KEY"]
+
     client = None
 
     for task_name in TASKS_TO_RUN:
