@@ -16,7 +16,20 @@ def test_tasks_endpoint_returns_three_tasks():
     assert payload["total"] == 3
     tasks = payload["tasks"]
     names = {t["task_id"] for t in tasks}
-    assert {"basic_day_planning", "constraint_aware_planning", "adaptive_replanning"} == names
+    assert {"email_triage", "task_and_triage", "full_daily_plan"} == names
+    assert all(t.get("has_grader") is True for t in tasks)
+
+
+def test_graders_endpoint_matches_tasks():
+    tasks_resp = client.get("/tasks")
+    graders_resp = client.get("/graders")
+
+    assert tasks_resp.status_code == 200
+    assert graders_resp.status_code == 200
+
+    task_names = {t["task_id"] for t in tasks_resp.json()["tasks"]}
+    grader_names = {g["task_id"] for g in graders_resp.json()["graders"]}
+    assert task_names == grader_names
 
 
 def test_reset_and_grade_email_triage():
