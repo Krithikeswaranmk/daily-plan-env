@@ -19,8 +19,10 @@ def test_tasks_endpoint_returns_three_tasks():
     names = {t["task_id"] for t in tasks}
     assert {"basic_day_planning", "constraint_aware_planning", "adaptive_replanning"} == names
     for task in tasks:
-        assert set(task.keys()) == {"task_id", "name", "difficulty", "description", "has_grader"}
+        assert set(task.keys()) == {"task_id", "name", "difficulty", "description", "has_grader", "grader"}
         assert task["has_grader"] is True
+        assert task["grader"]["method"] == "GET"
+        assert task["grader"]["path"].startswith("/grade/")
 
 
 def test_graders_endpoint_matches_tasks():
@@ -33,6 +35,7 @@ def test_graders_endpoint_matches_tasks():
     task_names = {t["task_id"] for t in tasks_resp.json()["tasks"]}
     grader_names = {g["task_id"] for g in graders_resp.json()["graders"]}
     assert task_names == grader_names
+    assert {g["task_id"] for g in graders_resp.json()["tasks"]} == task_names
 
 
 def test_reset_and_grade_email_triage():
