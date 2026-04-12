@@ -138,10 +138,13 @@ async def list_tasks():
     tasks = [
         {
             "task_id": task.name,
+            "id": task.name,
             "name": task.name,
             "difficulty": task.difficulty,
             "description": task.description,
             "has_grader": True,
+            "grade_endpoint": f"/grade/{task.name}",
+            "score_range": [0.05, 0.95],
             "grader": {
                 "method": "GET",
                 "path": f"/grade/{task.name}",
@@ -157,10 +160,13 @@ async def list_graders():
     graders = [
         {
             "task_id": task.name,
+            "id": task.name,
             "name": task.name,
             "difficulty": task.difficulty,
             "description": task.description,
             "has_grader": True,
+            "grade_endpoint": f"/grade/{task.name}",
+            "score_range": [0.05, 0.95],
             "grader": {
                 "method": "GET",
                 "path": f"/grade/{task.name}",
