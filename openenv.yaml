@@ -41,12 +41,21 @@ tasks:
   - name: basic_day_planning
     difficulty: easy
     description: Build a feasible plan from emails and tasks. No shock event.
+    grader:
+      method: GET
+      path: /grade/basic_day_planning
   - name: constraint_aware_planning
     difficulty: medium
     description: Avoid hidden constraint windows and handle 2 critical emails.
+    grader:
+      method: GET
+      path: /grade/constraint_aware_planning
   - name: adaptive_replanning
     difficulty: hard
     description: Handle a guaranteed mid-episode shock event under hidden constraints.
+    grader:
+      method: GET
+      path: /grade/adaptive_replanning
 reward:
   type: float
   range: [-2.0, 2.0]
