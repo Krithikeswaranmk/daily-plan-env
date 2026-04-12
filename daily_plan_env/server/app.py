@@ -143,12 +143,19 @@ async def list_tasks():
             "difficulty": task.difficulty,
             "description": task.description,
             "has_grader": True,
+            "supports_grading": True,
             "grade_endpoint": f"/grade/{task.name}",
+            "grader_endpoint": f"/grade/{task.name}",
+            "grader_method": "GET",
+            "grader_url": f"/grade/{task.name}",
             "score_range": [0.05, 0.95],
+            "min_score": 0.05,
+            "max_score": 0.95,
             "grader": {
                 "method": "GET",
                 "path": f"/grade/{task.name}",
             },
+            "grader_ref": f"/grade/{task.name}",
         }
         for task in TASKS
     ]
@@ -165,12 +172,19 @@ async def list_graders():
             "difficulty": task.difficulty,
             "description": task.description,
             "has_grader": True,
+            "supports_grading": True,
             "grade_endpoint": f"/grade/{task.name}",
+            "grader_endpoint": f"/grade/{task.name}",
+            "grader_method": "GET",
+            "grader_url": f"/grade/{task.name}",
             "score_range": [0.05, 0.95],
+            "min_score": 0.05,
+            "max_score": 0.95,
             "grader": {
                 "method": "GET",
                 "path": f"/grade/{task.name}",
             },
+            "grader_ref": f"/grade/{task.name}",
         }
         for task in TASKS
     ]
@@ -197,6 +211,9 @@ async def grade_session(session_id: str):
         "session_id": session_id,
         "task": env._task_name,
         "score": score,
+        "task_score": score,
+        "grade": score,
+        "normalized_score": score,
         "committed": env._committed,
         "steps_taken": env._state.step_count if env._state else 0,
         "summary": {
@@ -229,6 +246,9 @@ async def grade_task(task_name: str):
         "task": task_name,
         "difficulty": task.difficulty,
         "score": score,
+        "task_score": score,
+        "grade": score,
+        "normalized_score": score,
         "summary": {
             "score": score,
             "pass": score >= 0.5,

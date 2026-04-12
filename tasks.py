@@ -8,9 +8,18 @@ from daily_plan_env.tasks import (  # re-export
     grade_full_plan,
 )
 
+tasks = TASKS
+TASK_GRADERS = {
+    "basic_day_planning": grade_email_triage,
+    "constraint_aware_planning": grade_task_completion,
+    "adaptive_replanning": grade_full_plan,
+}
+
 __all__ = [
     "Task",
     "TASKS",
+    "tasks",
+    "TASK_GRADERS",
     "grade_email_triage",
     "grade_task_completion",
     "grade_full_plan",
