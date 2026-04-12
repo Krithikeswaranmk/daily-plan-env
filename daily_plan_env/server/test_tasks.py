@@ -13,13 +13,15 @@ def test_tasks_endpoint_returns_three_tasks():
     assert r.status_code == 200
     payload = r.json()
     assert isinstance(payload, dict)
-    assert set(payload.keys()) == {"tasks", "total"}
+    assert {"tasks", "total"}.issubset(set(payload.keys()))
     assert payload["total"] == 3
     tasks = payload["tasks"]
     names = {t["task_id"] for t in tasks}
     assert {"basic_day_planning", "constraint_aware_planning", "adaptive_replanning"} == names
     for task in tasks:
-        assert set(task.keys()) == {"task_id", "name", "difficulty", "description", "has_grader", "grader"}
+        assert {"task_id", "name", "difficulty", "description", "has_grader", "grader"}.issubset(set(task.keys()))
+        assert task["id"] == task["task_id"]
+        assert task["grade_endpoint"].startswith("/grade/")
         assert task["has_grader"] is True
         assert task["grader"]["method"] == "GET"
         assert task["grader"]["path"].startswith("/grade/")
