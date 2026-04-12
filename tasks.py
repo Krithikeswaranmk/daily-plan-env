@@ -2,6 +2,8 @@
 
 from daily_plan_env.tasks import (  # re-export
     TASKS,
+    TASKS_WITH_GRADERS,
+    GRADERS,
     Task,
     grade_email_triage,
     grade_task_completion,
@@ -18,6 +20,8 @@ TASK_GRADERS = {
 __all__ = [
     "Task",
     "TASKS",
+    "TASKS_WITH_GRADERS",
+    "GRADERS",
     "tasks",
     "TASK_GRADERS",
     "grade_email_triage",

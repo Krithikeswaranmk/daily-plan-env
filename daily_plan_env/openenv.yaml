@@ -39,20 +39,41 @@ observation_space:
     last_action_result, committed, step, day_load, shock_event
 tasks:
   - name: basic_day_planning
+    task_id: basic_day_planning
     difficulty: easy
     description: Build a feasible plan from emails and tasks. No shock event.
+    has_grader: true
+    grader_endpoint: /grade/basic_day_planning
+    grader_method: GET
+    score_range: [0.05, 0.95]
+    min_score: 0.05
+    max_score: 0.95
     grader:
       method: GET
       path: /grade/basic_day_planning
   - name: constraint_aware_planning
+    task_id: constraint_aware_planning
     difficulty: medium
     description: Avoid hidden constraint windows and handle 2 critical emails.
+    has_grader: true
+    grader_endpoint: /grade/constraint_aware_planning
+    grader_method: GET
+    score_range: [0.05, 0.95]
+    min_score: 0.05
+    max_score: 0.95
     grader:
       method: GET
       path: /grade/constraint_aware_planning
   - name: adaptive_replanning
+    task_id: adaptive_replanning
     difficulty: hard
     description: Handle a guaranteed mid-episode shock event under hidden constraints.
+    has_grader: true
+    grader_endpoint: /grade/adaptive_replanning
+    grader_method: GET
+    score_range: [0.05, 0.95]
+    min_score: 0.05
+    max_score: 0.95
     grader:
       method: GET
       path: /grade/adaptive_replanning

@@ -97,3 +97,22 @@ TASKS = [
         grader=grade_full_plan,
     ),
 ]
+
+# Static compatibility metadata for validators that parse this module directly.
+TASKS_WITH_GRADERS = [
+    {
+        "task_id": task.name,
+        "name": task.name,
+        "difficulty": task.difficulty,
+        "description": task.description,
+        "has_grader": True,
+        "grader_endpoint": f"/grade/{task.name}",
+        "grader_method": "GET",
+        "score_range": [STRICT_MIN_SCORE, STRICT_MAX_SCORE],
+        "min_score": STRICT_MIN_SCORE,
+        "max_score": STRICT_MAX_SCORE,
+    }
+    for task in TASKS
+]
+
+GRADERS = TASKS_WITH_GRADERS

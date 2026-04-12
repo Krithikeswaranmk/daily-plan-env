@@ -159,7 +159,14 @@ async def list_tasks():
         }
         for task in TASKS
     ]
-    return {"tasks": tasks, "total": len(tasks)}
+    return {
+        "tasks": tasks,
+        "graders": tasks,
+        "items": tasks,
+        "data": tasks,
+        "total": len(tasks),
+        "count": len(tasks),
+    }
 
 
 @app.get("/graders")
@@ -189,7 +196,14 @@ async def list_graders():
         for task in TASKS
     ]
     # Expose both keys for broad validator compatibility.
-    return {"graders": graders, "tasks": graders, "total": len(graders)}
+    return {
+        "graders": graders,
+        "tasks": graders,
+        "items": graders,
+        "data": graders,
+        "total": len(graders),
+        "count": len(graders),
+    }
 
 
 @app.get("/grade")
@@ -226,6 +240,8 @@ async def grade_session(session_id: str):
 
 @app.get("/grade/{task_name}")
 @app.post("/grade/{task_name}")
+@app.get("/grade_task/{task_name}")
+@app.post("/grade_task/{task_name}")
 async def grade_task(task_name: str):
     # Backwards-compatible endpoint used by existing tests.
     task = next((t for t in TASKS if t.name == task_name), None)
