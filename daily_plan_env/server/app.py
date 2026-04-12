@@ -142,6 +142,10 @@ async def list_tasks():
             "difficulty": task.difficulty,
             "description": task.description,
             "has_grader": True,
+            "grader": {
+                "method": "GET",
+                "path": f"/grade/{task.name}",
+            },
         }
         for task in TASKS
     ]
@@ -157,10 +161,15 @@ async def list_graders():
             "difficulty": task.difficulty,
             "description": task.description,
             "has_grader": True,
+            "grader": {
+                "method": "GET",
+                "path": f"/grade/{task.name}",
+            },
         }
         for task in TASKS
     ]
-    return {"graders": graders, "total": len(graders)}
+    # Expose both keys for broad validator compatibility.
+    return {"graders": graders, "tasks": graders, "total": len(graders)}
 
 
 @app.get("/grade")
