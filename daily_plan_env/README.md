@@ -1,3 +1,99 @@
+# Daily Plan Environment
+
+A lightweight Python package to model, validate, and run a "daily plan" environment for task scheduling and evaluation. This repository contains the daily-plan environment, API server, and tests suitable for interview or take-home assessment review.
+
+## Why this project
+- Clear problem: simulate a user's daily tasks and provide evaluation hooks for automation, testing, and integration.
+- Recruiter-friendly: includes setup, tests, design notes, and acceptance criteria so reviewers can quickly validate correctness.
+
+## Features
+- Task modeling and validation utilities
+- Small API server for interacting with the environment
+- Unit tests demonstrating correctness and edge cases
+- Dockerfile and local dev instructions
+
+## Quick Start (developer)
+Prerequisites: Python 3.9+, Git, optional Docker
+
+1. Clone the repo (or open this project):
+
+```bash
+git clone https://github.com/Krithikeswaranmk/daily-plan-env.git
+cd daily-plan-env
+```
+
+2. Create and activate a virtual environment:
+
+```bash
+python -m venv .venv
+# Windows
+.\.venv\Scripts\activate
+# macOS / Linux
+source .venv/bin/activate
+```
+
+3. Install dependencies:
+
+```bash
+pip install -r requirements.txt
+```
+
+4. Run tests:
+
+```bash
+pytest -q
+```
+
+## Running the app (local)
+Start the server for manual testing:
+
+```bash
+python server/app.py
+# or use the provided tasks or Dockerfile for containerized runs
+```
+
+Then visit the server endpoints (see server/app.py) to interact with the environment.
+
+## Project layout
+- `daily_plan_env/` — core package and utilities
+- `server/` — small API wrapper and examples
+- `tests/` or `*_test.py` — unit tests demonstrating expected behavior
+- `Dockerfile` — container instructions
+
+## Acceptance Criteria (for recruiters)
+This project is intentionally structured to make it easy to verify the typical recruitment checklist:
+
+- Functionality: Unit tests cover core behavior and edge cases (run `pytest`).
+- Readability: Code is modular with clear responsibilities and docstrings.
+- Reproducibility: `requirements.txt` + `Dockerfile` allow reproducible runs.
+- API: Minimal server provides endpoints for automated integration tests.
+- Extensibility: Small codebase that can be extended with more scenarios or metrics.
+
+Checklist for reviewers:
+- [ ] `pytest` passes
+- [ ] `server/app.py` starts without errors
+- [ ] Core functions include docstrings and type hints
+
+## How to evaluate quickly
+1. Run `pytest -q` — tests should pass.
+2. Start the server and call the endpoints used in tests.
+3. Inspect `daily_plan_env/models.py` and `daily_plan_env/client.py` to validate design decisions.
+
+## Contributing
+Fork, branch, add tests for your change, and open a PR. Keep commits small and focused.
+
+## License
+Specify an appropriate license in `LICENSE` (e.g., MIT) if you intend to open-source this.
+
+## Contact
+Project maintainer: see repository owner GitHub profile.
+
+---
+This README is designed to help recruiters and reviewers validate the project quickly. If you want, I can also:
+
+- Add CI (GitHub Actions) to run `pytest` on each PR
+- Add badges for build/test status and coverage
+- Push the README and open a PR or push directly to your remote (requires credentials)
 # Daily Plan Synthesis Environment - OpenEnv
 
 > A POMDP-based RL environment for training daily plan synthesis agents under partial observability, irreversible actions, and non-stationary user preference drift.
